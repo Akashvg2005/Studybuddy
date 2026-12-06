@@ -1,0 +1,20 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /users/{userId}/uploads/{allPaths=**} {
+      allow read: if request.auth != null
+        && request.auth.uid == userId
+        && (resource.metadata == null || resource.metadata.user_id == request.auth.uid);
+      allow write: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.metadata['user_id'] == request.auth.uid;
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Default deny for any path outside user-scoped uploads.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

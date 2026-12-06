@@ -1,0 +1,396 @@
+"""FastAPI application and REST routes for StudyBuddy."""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from app.auth import (
+    AuthUser,
+    TokenVerifier,
+    load_firebase_web_config,
+    verify_firebase_bearer,
+)
+from app.cluster import cluster_and_project
+from app.firestore_store import FirestoreStudyStore
+from app.ingest import SUPPORTED_EXTENSIONS, Embedder, get_embedder, ingest_document
+from app.llm import LLMClient, get_llm_client
+from app.quiz import create_quiz, submit_quiz
+from app.rag import ask_question
+from app.rate_limit import SlidingWindowRateLimiter, build_ask_rate_limiter
+from app.store import StudyStore
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+
+
+class AskRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    top_k: int = Field(default=5, ge=1, le=12)
+
+
+class QuizGenerateRequest(BaseModel):
+    cluster_id: int = Field(..., ge=0)
+    num_questions: int = Field(default=5, ge=1, le=10)
+
+
+class QuizSubmitRequest(BaseModel):
+    quiz_id: str = Field(..., min_length=1)
+    answers: dict[str, str] = Field(default_factory=dict)
+
+
+def _sanitize_filename(filename: str) -> str:
+    base = Path(filename or "untitled.txt").name
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    return cleaned or "document.txt"
+
+
+def recompute_map(store: Any, user_id: str = "local", id_token: str = "") -> int:
+    """Re-cluster all stored chunks for ``user_id`` and update 3D map layout."""
+    chunk_ids, texts, embeddings, metadatas = store.get_all_chunks_for_clustering(
+        user_id=user_id,
+        id_token=id_token,
+    )
+    if not chunk_ids:
+        store.save_clustering_result(
+            [],
+            [],
+            cluster_and_project([], [], []),
+            user_id=user_id,
+            id_token=id_token,
+        )
+        return 0
+    result = cluster_and_project(chunk_ids=chunk_ids, texts=texts, embeddings=embeddings)
+    store.save_clustering_result(
+        chunk_ids=chunk_ids,
+        metadatas=metadatas,
+        result=result,
+        user_id=user_id,
+        id_token=id_token,
+    )
+    return len(result.clusters)
+
+
+def create_app(
+    store: Any | None = None,
+    embedder: Embedder | None = None,
+    llm: LLMClient | None = None,
+    firebase_config: dict[str, Any] | None = None,
+    token_verifier: TokenVerifier | None = None,
+    auth_required: bool | None = None,
+    ask_rate_limiter: SlidingWindowRateLimiter | None = None,
+) -> FastAPI:
+    """Create and configure the StudyBuddy FastAPI application."""
+    application = FastAPI(title="StudyBuddy", version="1.1.0")
+
+    loaded_fb_config = (
+        firebase_config
+        if firebase_config is not None
+        else (None if store is not None else load_firebase_web_config())
+    )
+    use_local_db = os.environ.get("STUDYBUDDY_LOCAL_DB", "").strip() == "1"
+
+    if store is not None:
+        active_store = store
+    elif loaded_fb_config and not use_local_db:
+        active_store = FirestoreStudyStore(project_id=loaded_fb_config["projectId"])
+    else:
+        active_store = StudyStore()
+
+    if auth_required is not None:
+        is_auth_required = auth_required
+    elif token_verifier is not None:
+        is_auth_required = True
+    else:
+        is_auth_required = bool(loaded_fb_config)
+
+    if token_verifier is not None:
+        active_verifier = token_verifier
+    elif loaded_fb_config:
+        project_id = loaded_fb_config["projectId"]
+        active_verifier = lambda auth_hdr: verify_firebase_bearer(auth_hdr, project_id)
+    else:
+        active_verifier = None
+
+    active_embedder = embedder or get_embedder()
+    active_llm = llm or get_llm_client()
+    active_rate_limiter = ask_rate_limiter or build_ask_rate_limiter()
+    max_upload_bytes = int(float(os.environ.get("MAX_UPLOAD_MB", "25")) * 1024 * 1024)
+    ingest_lock = threading.Lock()
+
+    application.state.store = active_store
+    application.state.embedder = active_embedder
+    application.state.llm = active_llm
+    application.state.ingest_lock = ingest_lock
+    application.state.auth_required = is_auth_required
+    application.state.firebase_config = loaded_fb_config
+    application.state.ask_rate_limiter = active_rate_limiter
+
+    def get_current_user(authorization: str | None = Header(default=None)) -> AuthUser:
+        if not is_auth_required:
+            return AuthUser(uid="local", email="local@studybuddy", name="Local Learner")
+        if active_verifier is None:
+            raise HTTPException(status_code=500, detail="Auth verifier not configured.")
+        return active_verifier(authorization)
+
+    if STATIC_DIR.exists():
+        application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @application.get("/", include_in_schema=False)
+    def serve_index() -> FileResponse:
+        index_path = STATIC_DIR / "index.html"
+        if not index_path.exists():
+            raise HTTPException(status_code=404, detail="Frontend assets not found.")
+        return FileResponse(str(index_path))
+
+    @application.get("/api/health")
+    def health() -> dict[str, Any]:
+        current_llm: LLMClient = application.state.llm
+        db_backend = "firestore" if isinstance(active_store, FirestoreStudyStore) else "sqlite"
+        return {
+            "status": "ok",
+            "has_llm_key": current_llm.is_configured,
+            "llm_provider": current_llm.provider_name,
+            "embedding_provider": getattr(application.state.embedder, "provider_name", "local"),
+            "auth_enabled": is_auth_required,
+            "db_backend": db_backend,
+        }
+
+    @application.get("/api/auth/config")
+    def auth_config() -> dict[str, Any]:
+        return {
+            "enabled": is_auth_required,
+            "firebase": loaded_fb_config if is_auth_required else None,
+        }
+
+    @application.get("/api/auth/me")
+    def auth_me(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+        return {
+            "uid": user.uid,
+            "email": user.email,
+            "name": user.name,
+            "picture": user.picture,
+        }
+
+    @application.post("/api/upload")
+    async def upload_file(
+        file: UploadFile = File(...),
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        raw_name = file.filename or "untitled"
+        suffix = Path(raw_name).suffix.lower()
+        if suffix not in SUPPORTED_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported file type '{suffix}'. Upload PDF, .md, or .txt files.",
+            )
+
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        if len(content) > max_upload_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds the {max_upload_bytes // (1024 * 1024)} MB upload limit.",
+            )
+
+        doc_id = str(uuid.uuid4())
+        safe_name = _sanitize_filename(raw_name)
+        dest_path = active_store.uploads_dir / f"{doc_id}_{safe_name}"
+        dest_path.write_bytes(content)
+
+        def _process_upload() -> dict[str, Any]:
+            with ingest_lock:
+                try:
+                    chunks, embeddings = ingest_document(
+                        dest_path,
+                        embedder=application.state.embedder,
+                    )
+                except Exception as exc:
+                    dest_path.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Failed to parse '{raw_name}': {exc}",
+                    ) from exc
+
+                if not chunks:
+                    dest_path.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"No extractable text found in '{raw_name}'.",
+                    )
+
+                doc_info = active_store.add_document(
+                    doc_id=doc_id,
+                    filename=Path(raw_name).name,
+                    file_type=suffix.lstrip("."),
+                    file_path=dest_path,
+                    chunks=chunks,
+                    embeddings=embeddings,
+                    user_id=user.uid,
+                    id_token=user.id_token,
+                )
+                cluster_count = recompute_map(
+                    active_store,
+                    user_id=user.uid,
+                    id_token=user.id_token,
+                )
+                return {"document": doc_info, "total_clusters": cluster_count}
+
+        return await run_in_threadpool(_process_upload)
+
+    @application.get("/api/documents")
+    def list_documents(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+        return {
+            "documents": active_store.list_documents(
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+        }
+
+    @application.delete("/api/documents/{doc_id}")
+    def delete_document(
+        doc_id: str,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        with ingest_lock:
+            deleted = active_store.delete_document(
+                doc_id,
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+            if not deleted:
+                raise HTTPException(status_code=404, detail="Document not found.")
+            cluster_count = recompute_map(
+                active_store,
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+        return {"deleted": True, "total_clusters": cluster_count}
+
+    @application.get("/api/map")
+    def get_map(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+        return active_store.get_map_data(user_id=user.uid, id_token=user.id_token)
+
+    @application.get("/api/chunks/{chunk_id:path}")
+    def get_chunk(
+        chunk_id: str,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        detail = active_store.get_chunk_detail(
+            chunk_id,
+            user_id=user.uid,
+            id_token=user.id_token,
+        )
+        if not detail:
+            raise HTTPException(status_code=404, detail="Chunk not found.")
+        return detail
+
+    @application.post("/api/ask")
+    def ask(
+        payload: AskRequest,
+        request: Request,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        rate_key = user.uid if is_auth_required else (request.client.host if request.client else user.uid)
+        allowed, retry_after = active_rate_limiter.check(rate_key)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limit exceeded for /ask. Please wait {retry_after}s before trying again.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        try:
+            return ask_question(
+                question=payload.question,
+                store=active_store,
+                embedder=application.state.embedder,
+                llm=application.state.llm,
+                top_k=payload.top_k,
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to answer question: {exc}") from exc
+
+    @application.get("/api/notes")
+    def list_notes(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+        return {"notes": active_store.list_notes(user_id=user.uid, id_token=user.id_token)}
+
+    @application.get("/api/quiz/clusters")
+    def list_quiz_clusters(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+        return {
+            "clusters": active_store.list_clusters_for_quiz(
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+        }
+
+    @application.post("/api/quiz/generate")
+    def generate_quiz_route(
+        payload: QuizGenerateRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return create_quiz(
+                cluster_id=payload.cluster_id,
+                store=active_store,
+                llm=application.state.llm,
+                num_questions=payload.num_questions,
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.post("/api/quiz/submit")
+    def submit_quiz_route(
+        payload: QuizSubmitRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return submit_quiz(
+                quiz_id=payload.quiz_id,
+                user_answers=payload.answers,
+                store=active_store,
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @application.get("/api/dashboard")
+    def dashboard(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+        return active_store.get_dashboard_data(user_id=user.uid, id_token=user.id_token)
+
+    @application.get("/favicon.ico", include_in_schema=False)
+    def favicon() -> Response:
+        return Response(status_code=204)
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str) -> FileResponse:
+        if full_path == "api" or full_path.startswith("api/") or full_path.startswith("static/"):
+            raise HTTPException(status_code=404, detail="Not found.")
+        index_path = STATIC_DIR / "index.html"
+        if not index_path.exists():
+            raise HTTPException(status_code=404, detail="Frontend assets not found.")
+        return FileResponse(str(index_path))
+
+    return application
+
+
+app = create_app()

@@ -1,0 +1,20 @@
+{
+  "firestore": {
+    "database": "(default)",
+    "location": "nam5",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "StudyBuddy",
+        "supportEmail": "akashvgvaikom@gmail.com",
+        "authorizedRedirectUris": [
+          "http://localhost:8000"
+        ]
+      }
+    }
+  }
+}

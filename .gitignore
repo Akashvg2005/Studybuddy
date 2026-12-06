@@ -1,0 +1,26 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Local runtime data, uploads, ChromaDB & SQLite
+data/
+*.db
+*.sqlite3
+
+# Secrets & local environment overrides
+.env
+.env.*
+*service-account*.json
+*credentials*.json
+
+# OS / IDE / Firebase CLI cache
+.DS_Store
+Thumbs.db
+.firebase/
+firebase-debug.log
+firestore-debug.log
