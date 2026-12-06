@@ -27,8 +27,11 @@ from app.ingest import SUPPORTED_EXTENSIONS, Embedder, get_embedder, ingest_docu
 from app.llm import LLMClient, get_llm_client
 from app.quiz import create_quiz, submit_quiz
 from app.rag import ask_question
-from app.rate_limit import SlidingWindowRateLimiter, build_ask_rate_limiter
-from app.store import StudyStore
+from app.rate_limit import (
+    SlidingWindowRateLimiter,
+    build_ask_rate_limiter,
+    build_rate_limiter,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -89,9 +92,11 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     auth_required: bool | None = None,
     ask_rate_limiter: SlidingWindowRateLimiter | None = None,
+    upload_rate_limiter: SlidingWindowRateLimiter | None = None,
+    quiz_rate_limiter: SlidingWindowRateLimiter | None = None,
 ) -> FastAPI:
     """Create and configure the StudyBuddy FastAPI application."""
-    application = FastAPI(title="StudyBuddy", version="1.1.0")
+    application = FastAPI(title="StudyBuddy", version="1.2.0")
 
     loaded_fb_config = (
         firebase_config
@@ -105,6 +110,8 @@ def create_app(
     elif loaded_fb_config and not use_local_db:
         active_store = FirestoreStudyStore(project_id=loaded_fb_config["projectId"])
     else:
+        from app.store import StudyStore
+
         active_store = StudyStore()
 
     if auth_required is not None:
@@ -124,8 +131,11 @@ def create_app(
 
     active_embedder = embedder or get_embedder()
     active_llm = llm or get_llm_client()
-    active_rate_limiter = ask_rate_limiter or build_ask_rate_limiter()
+    active_ask_limiter = ask_rate_limiter or build_ask_rate_limiter()
+    active_upload_limiter = upload_rate_limiter or build_rate_limiter("UPLOAD", default_max=10, default_window=60)
+    active_quiz_limiter = quiz_rate_limiter or build_rate_limiter("QUIZ", default_max=10, default_window=60)
     max_upload_bytes = int(float(os.environ.get("MAX_UPLOAD_MB", "25")) * 1024 * 1024)
+    max_chunks_per_doc = int(os.environ.get("MAX_CHUNKS_PER_DOC", "400"))
     ingest_lock = threading.Lock()
 
     application.state.store = active_store
@@ -134,7 +144,24 @@ def create_app(
     application.state.ingest_lock = ingest_lock
     application.state.auth_required = is_auth_required
     application.state.firebase_config = loaded_fb_config
-    application.state.ask_rate_limiter = active_rate_limiter
+    application.state.ask_rate_limiter = active_ask_limiter
+    application.state.upload_rate_limiter = active_upload_limiter
+    application.state.quiz_rate_limiter = active_quiz_limiter
+
+    def _enforce_rate_limit(
+        limiter: SlidingWindowRateLimiter,
+        request: Request,
+        user: AuthUser,
+        endpoint_name: str,
+    ) -> None:
+        rate_key = user.uid if is_auth_required else (request.client.host if request.client else user.uid)
+        allowed, retry_after = limiter.check(rate_key)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limit exceeded for {endpoint_name}. Please wait {retry_after}s before trying again.",
+                headers={"Retry-After": str(retry_after)},
+            )
 
     def get_current_user(authorization: str | None = Header(default=None)) -> AuthUser:
         if not is_auth_required:
@@ -184,9 +211,11 @@ def create_app(
 
     @application.post("/api/upload")
     async def upload_file(
+        request: Request,
         file: UploadFile = File(...),
         user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        _enforce_rate_limit(active_upload_limiter, request, user, "/upload")
         raw_name = file.filename or "untitled"
         suffix = Path(raw_name).suffix.lower()
         if suffix not in SUPPORTED_EXTENSIONS:
@@ -215,6 +244,7 @@ def create_app(
                     chunks, embeddings = ingest_document(
                         dest_path,
                         embedder=application.state.embedder,
+                        max_chunks=max_chunks_per_doc,
                     )
                 except Exception as exc:
                     dest_path.unlink(missing_ok=True)
@@ -302,14 +332,7 @@ def create_app(
         request: Request,
         user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
-        rate_key = user.uid if is_auth_required else (request.client.host if request.client else user.uid)
-        allowed, retry_after = active_rate_limiter.check(rate_key)
-        if not allowed:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Rate limit exceeded for /ask. Please wait {retry_after}s before trying again.",
-                headers={"Retry-After": str(retry_after)},
-            )
+        _enforce_rate_limit(active_ask_limiter, request, user, "/ask")
         try:
             return ask_question(
                 question=payload.question,
@@ -341,8 +364,10 @@ def create_app(
     @application.post("/api/quiz/generate")
     def generate_quiz_route(
         payload: QuizGenerateRequest,
+        request: Request,
         user: AuthUser = Depends(get_current_user),
     ) -> dict[str, Any]:
+        _enforce_rate_limit(active_quiz_limiter, request, user, "/quiz/generate")
         try:
             return create_quiz(
                 cluster_id=payload.cluster_id,

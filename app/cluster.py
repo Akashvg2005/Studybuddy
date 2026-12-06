@@ -9,9 +9,32 @@ from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
-from sklearn.cluster import KMeans
-from sklearn.decomposition import PCA
-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
+
+try:
+    from sklearn.cluster import KMeans
+    from sklearn.decomposition import PCA
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
+
+    _HAS_SKLEARN = True
+except ImportError:
+    _HAS_SKLEARN = False
+    ENGLISH_STOP_WORDS = frozenset(
+        {
+            "a", "about", "above", "after", "again", "against", "all", "am", "an", "and",
+            "any", "are", "as", "at", "be", "because", "been", "before", "being", "below",
+            "between", "both", "but", "by", "can", "could", "did", "do", "does", "doing",
+            "down", "during", "each", "few", "for", "from", "further", "had", "has", "have",
+            "having", "he", "her", "here", "hers", "herself", "him", "himself", "his", "how",
+            "i", "if", "in", "into", "is", "it", "its", "itself", "just", "me", "more",
+            "most", "my", "myself", "no", "nor", "not", "now", "of", "off", "on", "once",
+            "only", "or", "other", "our", "ours", "ourselves", "out", "over", "own", "same",
+            "she", "should", "so", "some", "such", "than", "that", "the", "their", "theirs",
+            "them", "themselves", "then", "there", "these", "they", "this", "those", "through",
+            "to", "too", "under", "until", "up", "very", "was", "we", "were", "what", "when",
+            "where", "which", "while", "who", "whom", "why", "will", "with", "you", "your",
+            "yours", "yourself", "yourselves",
+        }
+    )
 
 CLUSTER_COLORS = [
     "#00b4ff",  # electric blue
@@ -55,11 +78,61 @@ def choose_cluster_count(num_items: int) -> int:
     return min(max(2, int(round(math.sqrt(num_items / 2)))), 8, num_items)
 
 
+def _numpy_kmeans(emb_array: np.ndarray, k: int, max_iter: int = 30) -> list[int]:
+    """Lightweight deterministic KMeans using NumPy when scikit-learn is absent."""
+    n = emb_array.shape[0]
+    if k <= 1 or n <= 1:
+        return [0] * n
+
+    rng = np.random.default_rng(42)
+    # Deterministic k-means++ style initialization
+    centers = [emb_array[0].copy()]
+    for _ in range(1, k):
+        dists = np.min(
+            np.stack([np.sum((emb_array - c) ** 2, axis=1) for c in centers], axis=1),
+            axis=1,
+        )
+        total = float(dists.sum())
+        if total <= 1e-12:
+            idx = int(rng.integers(0, n))
+        else:
+            probs = dists / total
+            idx = int(rng.choice(n, p=probs))
+        centers.append(emb_array[idx].copy())
+    centroids = np.stack(centers, axis=0)
+
+    labels = np.zeros(n, dtype=np.int64)
+    for _ in range(max_iter):
+        sq_dists = np.sum((emb_array[:, None, :] - centroids[None, :, :]) ** 2, axis=2)
+        new_labels = np.argmin(sq_dists, axis=1)
+        if np.array_equal(new_labels, labels):
+            break
+        labels = new_labels
+        for cid in range(k):
+            mask = labels == cid
+            if np.any(mask):
+                centroids[cid] = emb_array[mask].mean(axis=0)
+    return [int(x) for x in labels]
+
+
+def _numpy_pca_3d(embeddings: np.ndarray) -> np.ndarray:
+    """Project ``(N, D)`` embeddings to 3D via centered SVD."""
+    n_samples, n_features = embeddings.shape
+    centered = embeddings - embeddings.mean(axis=0, keepdims=True)
+    _, _, vt = np.linalg.svd(centered, full_matrices=False)
+    n_comp = min(3, n_samples, n_features)
+    projected = centered @ vt[:n_comp].T
+    if n_comp < 3:
+        pad = np.zeros((n_samples, 3 - n_comp), dtype=np.float32)
+        return np.hstack([projected, pad]).astype(np.float32)
+    return projected.astype(np.float32)
+
+
 def project_to_3d(embeddings: np.ndarray, prefer_umap: bool = True) -> np.ndarray:
     """Project an ``(N, D)`` embedding matrix to normalized ``(N, 3)`` coordinates.
 
-    Uses UMAP when ``N >= 5`` and falls back to PCA for very small datasets or
-    degenerate spectral layouts.
+    Uses UMAP when ``N >= 5`` and available, falling back to PCA for small
+    datasets or serverless environments without ``umap-learn``.
     """
     n_samples = embeddings.shape[0]
     if n_samples == 0:
@@ -85,15 +158,18 @@ def project_to_3d(embeddings: np.ndarray, prefer_umap: bool = True) -> np.ndarra
             raw_coords = None
 
     if raw_coords is None:
-        n_features = embeddings.shape[1]
-        n_comp = min(3, n_samples, n_features)
-        pca = PCA(n_components=n_comp, random_state=42)
-        projected = np.asarray(pca.fit_transform(embeddings), dtype=np.float32)
-        if n_comp < 3:
-            pad = np.zeros((n_samples, 3 - n_comp), dtype=np.float32)
-            raw_coords = np.hstack([projected, pad])
+        if _HAS_SKLEARN:
+            n_features = embeddings.shape[1]
+            n_comp = min(3, n_samples, n_features)
+            pca = PCA(n_components=n_comp, random_state=42)
+            projected = np.asarray(pca.fit_transform(embeddings), dtype=np.float32)
+            if n_comp < 3:
+                pad = np.zeros((n_samples, 3 - n_comp), dtype=np.float32)
+                raw_coords = np.hstack([projected, pad])
+            else:
+                raw_coords = projected
         else:
-            raw_coords = projected
+            raw_coords = _numpy_pca_3d(embeddings)
 
     # Center at origin and scale into a comfortable [-12, 12] radius for Three.js.
     centered = raw_coords - raw_coords.mean(axis=0, keepdims=True)
@@ -101,6 +177,45 @@ def project_to_3d(embeddings: np.ndarray, prefer_umap: bool = True) -> np.ndarra
     if max_norm > 1e-6:
         centered = (centered / max_norm) * 12.0
     return centered.astype(np.float32)
+
+
+def _pure_tfidf_keywords(
+    cluster_docs: dict[int, list[str]],
+    n_clusters: int,
+    top_k: int,
+) -> dict[int, list[str]]:
+    """Lightweight TF-IDF keyword extractor without scikit-learn."""
+    docs_tokens: dict[int, list[str]] = {}
+    df: Counter[str] = Counter()
+    for cid in range(n_clusters):
+        combined = " ".join(cluster_docs.get(cid, []))
+        toks = [
+            w.lower()
+            for w in re.findall(r"\b[a-zA-Z][a-zA-Z0-9_-]{1,}\b", combined)
+            if w.lower() not in ENGLISH_STOP_WORDS
+        ]
+        docs_tokens[cid] = toks
+        for term in set(toks):
+            df[term] += 1
+
+    out: dict[int, list[str]] = {}
+    for cid in range(n_clusters):
+        toks = docs_tokens[cid]
+        if not toks:
+            out[cid] = [f"topic-{cid + 1}"]
+            continue
+        tf = Counter(toks)
+        total_len = len(toks)
+        scored = [
+            (
+                term,
+                (count / total_len) * (math.log((1 + n_clusters) / (1 + df[term])) + 1.0),
+            )
+            for term, count in tf.items()
+        ]
+        scored.sort(key=lambda item: item[1], reverse=True)
+        out[cid] = [term for term, _ in scored[:top_k]]
+    return out
 
 
 def extract_cluster_keywords(
@@ -117,13 +232,14 @@ def extract_cluster_keywords(
     for text, cid in zip(texts, cluster_labels):
         cluster_docs[int(cid)].append(text)
 
+    if not _HAS_SKLEARN:
+        return _pure_tfidf_keywords(cluster_docs, n_clusters, top_k)
+
     result: dict[int, list[str]] = {}
     token_pattern = r"(?u)\b[a-zA-Z][a-zA-Z0-9_-]{1,}\b"
 
     try:
         if n_clusters >= 2:
-            # Compute TF-IDF across cluster-level documents so labels highlight
-            # terms that distinguish each topic cluster from the others.
             ordered_cids = sorted(cluster_docs.keys())
             merged_docs = ["\n".join(cluster_docs[cid]) for cid in ordered_cids]
             vectorizer = TfidfVectorizer(
@@ -150,10 +266,8 @@ def extract_cluster_keywords(
             top_indices = mean_scores.argsort()[::-1]
             result[0] = [str(vocab[i]) for i in top_indices if mean_scores[i] > 0][:top_k]
     except ValueError:
-        # Empty vocabulary (e.g. numbers/symbols only) -> fallback below.
         result = {}
 
-    # Fill any missing/empty cluster keyword lists with simple term frequency.
     for cid in range(n_clusters):
         if result.get(cid):
             continue
@@ -230,9 +344,11 @@ def cluster_and_project(
     if k == 1:
         labels = [0] * n_items
     else:
-        kmeans = KMeans(n_clusters=k, random_state=42, n_init="auto")
-        raw_labels = kmeans.fit_predict(emb_array)
-        # Re-index cluster IDs densely (0..actual_k-1) in case any centroid was empty
+        if _HAS_SKLEARN:
+            kmeans = KMeans(n_clusters=k, random_state=42, n_init="auto")
+            raw_labels = kmeans.fit_predict(emb_array)
+        else:
+            raw_labels = _numpy_kmeans(emb_array, k)
         unique_ids = sorted(set(int(x) for x in raw_labels))
         remap = {old: new for new, old in enumerate(unique_ids)}
         labels = [remap[int(x)] for x in raw_labels]

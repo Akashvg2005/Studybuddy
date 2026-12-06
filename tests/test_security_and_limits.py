@@ -100,3 +100,53 @@ def test_security_rules_enforce_user_id():
     assert "allow read, write: if false" in fs_rules
     assert "request.auth.uid == userId" in st_rules
     assert "user_id" in st_rules
+
+
+def test_numpy_serverless_clustering_fallback():
+    import numpy as np
+
+    from app.cluster import _numpy_kmeans, _numpy_pca_3d, _pure_tfidf_keywords
+
+    rng = np.random.default_rng(1)
+    embs = np.vstack([rng.normal(1.0, 0.1, (4, 16)), rng.normal(-1.0, 0.1, (4, 16))])
+    labels = _numpy_kmeans(embs, k=2)
+    assert len(labels) == 8
+    assert len(set(labels)) == 2
+
+    coords = _numpy_pca_3d(embs)
+    assert coords.shape == (8, 3)
+
+    kws = _pure_tfidf_keywords(
+        {0: ["neural network gradient"], 1: ["chloroplast photosynthesis"]},
+        n_clusters=2,
+        top_k=3,
+    )
+    assert len(kws[0]) >= 2
+    assert len(kws[1]) >= 2
+
+
+def test_upload_and_quiz_rate_limits_and_vercel_entrypoint(tmp_path: Path):
+    store = StudyStore(data_dir=tmp_path / "data")
+    app = create_app(
+        store=store,
+        embedder=DeterministicKeywordEmbedder(),
+        llm=FallbackLLMClient(),
+        upload_rate_limiter=SlidingWindowRateLimiter(max_requests=1, window_seconds=60),
+        quiz_rate_limiter=SlidingWindowRateLimiter(max_requests=1, window_seconds=60),
+    )
+    client = TestClient(app)
+
+    r1 = client.post("/api/upload", files={"file": ("n1.txt", b"Gradient descent optimizes loss functions.", "text/plain")})
+    assert r1.status_code == 200
+    r2 = client.post("/api/upload", files={"file": ("n2.txt", b"Another study file.", "text/plain")})
+    assert r2.status_code == 429
+
+    q1 = client.post("/api/quiz/generate", json={"cluster_id": 0, "num_questions": 2})
+    assert q1.status_code == 200
+    q2 = client.post("/api/quiz/generate", json={"cluster_id": 0, "num_questions": 2})
+    assert q2.status_code == 429
+
+    from api.index import app as vercel_app
+
+    assert vercel_app is not None
+

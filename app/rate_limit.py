@@ -46,8 +46,19 @@ class SlidingWindowRateLimiter:
             return True, 0
 
 
+def build_rate_limiter(
+    env_prefix: str,
+    default_max: int = 20,
+    default_window: int = 60,
+) -> SlidingWindowRateLimiter:
+    """Construct a rate limiter from ``{env_prefix}_RATE_LIMIT_MAX`` and window env vars."""
+    max_req = int(os.environ.get(f"{env_prefix}_RATE_LIMIT_MAX", str(default_max)))
+    window_sec = int(
+        os.environ.get(f"{env_prefix}_RATE_LIMIT_WINDOW_SECONDS", str(default_window))
+    )
+    return SlidingWindowRateLimiter(max_requests=max_req, window_seconds=window_sec)
+
+
 def build_ask_rate_limiter() -> SlidingWindowRateLimiter:
     """Construct the `/api/ask` rate limiter from environment variables."""
-    max_req = int(os.environ.get("ASK_RATE_LIMIT_MAX", "20"))
-    window_sec = int(os.environ.get("ASK_RATE_LIMIT_WINDOW_SECONDS", "60"))
-    return SlidingWindowRateLimiter(max_requests=max_req, window_seconds=window_sec)
+    return build_rate_limiter("ASK", default_max=20, default_window=60)

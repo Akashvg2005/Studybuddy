@@ -1,21 +1,26 @@
-"""Cloud Firestore persistence paired with user-scoped Chroma vector search."""
+"""Stateless Cloud Firestore persistence for documents, chunks, embeddings, notes, and quizzes."""
 
 from __future__ import annotations
 
-import os
+import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
-import uuid
 
-import chromadb
 import httpx
+import numpy as np
 
 from app.cluster import ClusteringResult
 from app.ingest import TextChunk
-from app.store import COLLECTION_NAME, utc_now_iso
 
 FIRESTORE_API_ROOT = "https://firestore.googleapis.com/v1"
 BATCH_SIZE = 400
+
+
+def _utc_now_iso() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
 
 
 def to_firestore_value(value: Any) -> dict[str, Any]:
@@ -80,11 +85,11 @@ class FirestoreRestClient:
     def __init__(self, project_id: str, database_id: str = "(default)") -> None:
         self.project_id = project_id
         self.database_id = database_id
-        self.doc_root = (
-            f"projects/{project_id}/databases/{database_id}/documents"
-        )
+        self.doc_root = f"projects/{project_id}/databases/{database_id}/documents"
         self.base_url = f"{FIRESTORE_API_ROOT}/{self.doc_root}"
-        self.commit_url = f"{FIRESTORE_API_ROOT}/projects/{project_id}/databases/{database_id}/documents:commit"
+        self.commit_url = (
+            f"{FIRESTORE_API_ROOT}/projects/{project_id}/databases/{database_id}/documents:commit"
+        )
         self._http = httpx.Client(timeout=30.0)
 
     def _headers(self, id_token: str) -> dict[str, str]:
@@ -155,7 +160,7 @@ class FirestoreRestClient:
 
 
 class FirestoreStudyStore:
-    """User-scoped Cloud Firestore store paired with Chroma vector search."""
+    """100% stateless Cloud Firestore store (vectors + metadata + notes + quizzes)."""
 
     def __init__(
         self,
@@ -163,18 +168,13 @@ class FirestoreStudyStore:
         data_dir: str | Path | None = None,
         firestore_client: FirestoreRestClient | None = None,
     ) -> None:
-        base = Path(data_dir or os.environ.get("STUDYBUDDY_DATA_DIR", "./data"))
-        self.data_dir = base
-        self.uploads_dir = self.data_dir / "uploads"
-        self.chroma_dir = self.data_dir / "chroma"
-        self.uploads_dir.mkdir(parents=True, exist_ok=True)
-        self.chroma_dir.mkdir(parents=True, exist_ok=True)
-
-        self._chroma_client = chromadb.PersistentClient(path=str(self.chroma_dir))
-        self._collection = self._chroma_client.get_or_create_collection(
-            name=COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"},
+        # Use system temp directory so serverless/read-only hosts (e.g. Vercel) never fail on ./data.
+        self.uploads_dir = (
+            Path(data_dir) / "uploads"
+            if data_dir is not None
+            else Path(tempfile.gettempdir()) / "studybuddy_uploads"
         )
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
         self._fs = firestore_client or FirestoreRestClient(project_id=project_id)
 
     def _user_path(self, user_id: str, sub: str) -> str:
@@ -191,7 +191,7 @@ class FirestoreStudyStore:
         user_id: str = "local",
         id_token: str = "",
     ) -> dict[str, Any]:
-        now = utc_now_iso()
+        now = _utc_now_iso()
         chunk_ids = [f"{doc_id}:{c.chunk_index}" for c in chunks]
         doc_record = {
             "id": doc_id,
@@ -212,7 +212,7 @@ class FirestoreStudyStore:
             }
         ]
 
-        for cid, c in zip(chunk_ids, chunks):
+        for cid, c, emb in zip(chunk_ids, chunks, embeddings):
             chunk_record = {
                 "chunk_id": cid,
                 "user_id": user_id,
@@ -226,6 +226,7 @@ class FirestoreStudyStore:
                 "z": 0.0,
                 "neighbors": [],
                 "text": c.text,
+                "embedding": [float(v) for v in emb],
             }
             writes.append(
                 {
@@ -238,26 +239,6 @@ class FirestoreStudyStore:
 
         self._fs.commit_writes(writes, id_token)
 
-        if chunks:
-            metadatas = [
-                {
-                    "user_id": user_id,
-                    "doc_id": doc_id,
-                    "source_file": filename,
-                    "page": int(c.page),
-                    "chunk_index": int(c.chunk_index),
-                    "topic_cluster": 0,
-                }
-                for c in chunks
-            ]
-            self._collection.upsert(
-                ids=chunk_ids,
-                embeddings=embeddings,
-                documents=[c.text for c in chunks],
-                metadatas=metadatas,
-            )
-
-        # Clean up local upload scratch file after ingest so large uploads don't fill disk.
         if file_path.exists():
             try:
                 file_path.unlink()
@@ -287,11 +268,6 @@ class FirestoreStudyStore:
                     {"delete": self._fs.doc_name(self._user_path(user_id, f"chunks/{cid}"))}
                 )
         self._fs.commit_writes(writes, id_token)
-
-        try:
-            self._collection.delete(where={"$and": [{"user_id": user_id}, {"doc_id": doc_id}]})
-        except Exception:
-            pass
         return True
 
     def list_documents(self, user_id: str = "local", id_token: str = "") -> list[dict[str, Any]]:
@@ -308,7 +284,7 @@ class FirestoreStudyStore:
         unique_ids = [d for d in set(doc_ids) if d]
         if not unique_ids:
             return
-        now = utc_now_iso()
+        now = _utc_now_iso()
         writes = [
             {
                 "update": {
@@ -326,18 +302,31 @@ class FirestoreStudyStore:
         user_id: str = "local",
         id_token: str = "",
     ) -> tuple[list[str], list[str], list[list[float]], list[dict[str, Any]]]:
-        data = self._collection.get(
-            where={"user_id": user_id},
-            include=["embeddings", "documents", "metadatas"],
-        )
-        ids = list(data.get("ids") or [])
-        if not ids:
-            return [], [], [], []
-        docs = list(data.get("documents") or [])
-        raw_embs = data.get("embeddings")
-        embs = [list(map(float, e)) for e in raw_embs] if raw_embs is not None else []
-        metas = list(data.get("metadatas") or [])
-        return ids, docs, embs, metas
+        raw_chunks = self._fs.list_collection(self._user_path(user_id, "chunks"), id_token)
+        ids: list[str] = []
+        texts: list[str] = []
+        embs: list[list[float]] = []
+        metas: list[dict[str, Any]] = []
+
+        for ch in raw_chunks:
+            emb = ch.get("embedding")
+            if not emb:
+                continue
+            cid = ch.get("chunk_id") or ch.get("id")
+            ids.append(str(cid))
+            texts.append(ch.get("text", ""))
+            embs.append([float(v) for v in emb])
+            metas.append(
+                {
+                    "user_id": user_id,
+                    "doc_id": ch.get("doc_id", ""),
+                    "source_file": ch.get("source_file", ""),
+                    "page": int(ch.get("page", 1)),
+                    "chunk_index": int(ch.get("chunk_index", 0)),
+                    "topic_cluster": int(ch.get("cluster_id", 0)),
+                }
+            )
+        return ids, texts, embs, metas
 
     def save_clustering_result(
         self,
@@ -404,21 +393,11 @@ class FirestoreStudyStore:
                         "name": self._fs.doc_name(self._user_path(user_id, f"chunks/{cid}")),
                         "fields": to_firestore_fields(patch),
                     },
-                    "updateMask": {
-                        "fieldPaths": ["cluster_id", "x", "y", "z", "neighbors"]
-                    },
+                    "updateMask": {"fieldPaths": ["cluster_id", "x", "y", "z", "neighbors"]},
                 }
             )
 
         self._fs.commit_writes(writes, id_token)
-
-        updated_metas: list[dict[str, Any]] = []
-        for idx, meta in enumerate(metadatas):
-            m = dict(meta or {})
-            m["user_id"] = user_id
-            m["topic_cluster"] = int(result.labels[idx])
-            updated_metas.append(m)
-        self._collection.update(ids=chunk_ids, metadatas=updated_metas)
 
     def query_similar(
         self,
@@ -427,44 +406,47 @@ class FirestoreStudyStore:
         user_id: str = "local",
         id_token: str = "",
     ) -> list[dict[str, Any]]:
-        user_items = self._collection.get(where={"user_id": user_id}, include=[])
-        user_total = len(user_items.get("ids") or [])
-        if user_total == 0:
+        raw_chunks = self._fs.list_collection(self._user_path(user_id, "chunks"), id_token)
+        candidates = [ch for ch in raw_chunks if ch.get("embedding")]
+        if not candidates:
             return []
 
-        n_results = max(1, min(top_k, user_total))
-        res = self._collection.query(
-            query_embeddings=[query_embedding],
-            n_results=n_results,
-            where={"user_id": user_id},
-            include=["documents", "metadatas", "distances"],
-        )
+        q_vec = np.asarray(query_embedding, dtype=np.float32)
+        q_norm = float(np.linalg.norm(q_vec)) or 1.0
+        q_unit = q_vec / q_norm
 
-        ids = (res.get("ids") or [[]])[0]
-        docs = (res.get("documents") or [[]])[0]
-        metas = (res.get("metadatas") or [[]])[0]
-        dists = (res.get("distances") or [[]])[0]
+        mat = np.asarray([ch["embedding"] for ch in candidates], dtype=np.float32)
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        norms = np.where(norms < 1e-8, 1.0, norms)
+        unit_mat = mat / norms
+
+        if unit_mat.shape[1] != q_unit.shape[0]:
+            return []
+
+        sims = unit_mat @ q_unit
+        n_results = max(1, min(top_k, len(candidates)))
+        top_indices = np.argsort(sims)[::-1][:n_results]
 
         clusters = self._fs.list_collection(self._user_path(user_id, "clusters"), id_token)
         cluster_map = {int(c["id"]): c for c in clusters}
 
         results: list[dict[str, Any]] = []
-        for cid, text, meta, dist in zip(ids, docs, metas, dists):
-            m = meta or {}
-            cluster_id = int(m.get("topic_cluster", 0))
+        for idx in top_indices:
+            ch = candidates[int(idx)]
+            cluster_id = int(ch.get("cluster_id", 0))
             c_info = cluster_map.get(cluster_id, {})
-            similarity = max(0.0, min(1.0, 1.0 - float(dist)))
+            similarity = max(0.0, min(1.0, float(sims[int(idx)])))
             results.append(
                 {
-                    "chunk_id": cid,
-                    "doc_id": m.get("doc_id", ""),
-                    "source_file": m.get("source_file", "unknown"),
-                    "page": int(m.get("page", 1)),
-                    "chunk_index": int(m.get("chunk_index", 0)),
+                    "chunk_id": ch.get("chunk_id") or ch.get("id"),
+                    "doc_id": ch.get("doc_id", ""),
+                    "source_file": ch.get("source_file", "unknown"),
+                    "page": int(ch.get("page", 1)),
+                    "chunk_index": int(ch.get("chunk_index", 0)),
                     "topic_cluster": cluster_id,
                     "cluster_label": c_info.get("label", f"Cluster {cluster_id}"),
-                    "cluster_color": c_info.get("color", "#4cc9f0"),
-                    "text": text,
+                    "cluster_color": c_info.get("color", "#00b4ff"),
+                    "text": ch.get("text", ""),
                     "score": round(similarity, 4),
                 }
             )
@@ -478,7 +460,7 @@ class FirestoreStudyStore:
                 "id": int(c["id"]),
                 "label": c.get("label", ""),
                 "keywords": c.get("keywords") or [],
-                "color": c.get("color", "#4cc9f0"),
+                "color": c.get("color", "#00b4ff"),
                 "center": [
                     float(c.get("center_x", 0.0)),
                     float(c.get("center_y", 0.0)),
@@ -518,7 +500,7 @@ class FirestoreStudyStore:
                     "chunk_index": int(ch.get("chunk_index", 0)),
                     "cluster_id": cluster_id,
                     "cluster_label": c_info.get("label", f"Cluster {cluster_id}"),
-                    "color": c_info.get("color", "#4cc9f0"),
+                    "color": c_info.get("color", "#00b4ff"),
                     "x": float(ch.get("x", 0.0)),
                     "y": float(ch.get("y", 0.0)),
                     "z": float(ch.get("z", 0.0)),
@@ -572,7 +554,7 @@ class FirestoreStudyStore:
             "cluster_id": cluster_id,
             "text": ch.get("text", ""),
             "cluster_label": cluster.get("label", f"Cluster {cluster_id}"),
-            "cluster_color": cluster.get("color", "#4cc9f0"),
+            "cluster_color": cluster.get("color", "#00b4ff"),
             "questions": questions,
         }
 
@@ -587,7 +569,7 @@ class FirestoreStudyStore:
                 "id": int(c["id"]),
                 "label": c.get("label", ""),
                 "keywords": c.get("keywords") or [],
-                "color": c.get("color", "#4cc9f0"),
+                "color": c.get("color", "#00b4ff"),
                 "chunk_count": int(c.get("chunk_count", 0)),
                 "last_reviewed_at": c.get("last_reviewed_at"),
                 "review_count": int(c.get("review_count", 0)),
@@ -595,9 +577,7 @@ class FirestoreStudyStore:
             for c in raw
             if int(c.get("chunk_count", 0)) > 0
         ]
-        clusters.sort(
-            key=lambda c: (c["review_count"], c["last_reviewed_at"] or "", c["id"])
-        )
+        clusters.sort(key=lambda c: (c["review_count"], c["last_reviewed_at"] or "", c["id"]))
         return clusters
 
     def get_cluster(
@@ -613,7 +593,7 @@ class FirestoreStudyStore:
             "id": int(c["id"]),
             "label": c.get("label", ""),
             "keywords": c.get("keywords") or [],
-            "color": c.get("color", "#4cc9f0"),
+            "color": c.get("color", "#00b4ff"),
             "chunk_count": int(c.get("chunk_count", 0)),
             "last_reviewed_at": c.get("last_reviewed_at"),
             "review_count": int(c.get("review_count", 0)),
@@ -651,19 +631,23 @@ class FirestoreStudyStore:
         id_token: str = "",
     ) -> dict[str, Any]:
         note_id = str(uuid.uuid4())
-        now = utc_now_iso()
+        now = _utc_now_iso()
+        # Omit raw embedding vectors from saved note citations to keep note documents compact.
+        compact_citations = [
+            {k: v for k, v in cit.items() if k != "embedding"} for cit in citations
+        ]
         note_doc = {
             "id": note_id,
             "user_id": user_id,
             "question": question,
             "answer": answer,
             "used_llm": bool(used_llm),
-            "citations": citations,
+            "citations": compact_citations,
             "created_at": now,
         }
         self._fs.set_doc(self._user_path(user_id, f"notes/{note_id}"), note_doc, id_token)
         self.touch_documents_studied(
-            [c.get("doc_id", "") for c in citations],
+            [c.get("doc_id", "") for c in compact_citations],
             user_id=user_id,
             id_token=id_token,
         )
@@ -694,7 +678,7 @@ class FirestoreStudyStore:
             "cluster_id": int(cluster_id),
             "cluster_label": cluster_label,
             "questions": questions,
-            "created_at": utc_now_iso(),
+            "created_at": _utc_now_iso(),
         }
         self._fs.set_doc(
             self._user_path(user_id, f"generated_quizzes/{quiz_id}"),
@@ -725,7 +709,7 @@ class FirestoreStudyStore:
         id_token: str = "",
     ) -> dict[str, Any]:
         attempt_id = str(uuid.uuid4())
-        now = utc_now_iso()
+        now = _utc_now_iso()
         attempt = {
             "id": attempt_id,
             "user_id": user_id,
@@ -759,9 +743,7 @@ class FirestoreStudyStore:
                                 }
                             ),
                         },
-                        "updateMask": {
-                            "fieldPaths": ["review_count", "last_reviewed_at"]
-                        },
+                        "updateMask": {"fieldPaths": ["review_count", "last_reviewed_at"]},
                     }
                 ],
                 id_token,

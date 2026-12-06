@@ -31,7 +31,11 @@ source .venv/bin/activate
 2. Install dependencies:
 
 ```bash
+# Cloud / Vercel stateless mode (Gemini API + Firestore):
 pip install -r requirements.txt
+
+# Or full local offline mode (adds ChromaDB, all-MiniLM-L6-v2, scikit-learn, UMAP, pytest):
+pip install -r requirements-local.txt
 ```
 
 3. (Optional) Configure an LLM API key for generated answers and quizzes (defaults to Anthropic via `ANTHROPIC_API_KEY`, or supports Google Gemini via `GEMINI_API_KEY`):
@@ -73,3 +77,18 @@ Open `http://127.0.0.1:8000` in your browser.
 ```bash
 pytest
 ```
+
+## Public Deployment (Vercel or Cloud Run)
+
+StudyBuddy runs **statelessly** when `firebase_web_config.json` and `GEMINI_API_KEY` are configured: documents, chunks, 384-dim embeddings, clusters, notes, and quiz history are persisted per user in Cloud Firestore under `users/{uid}/...` with no local disk state.
+
+### Deploy to Vercel
+
+1. Import your GitHub repository in the Vercel dashboard (uses `vercel.json` + `api/index.py` and slim `requirements.txt`).
+2. Add environment variable `GEMINI_API_KEY` (and optionally `ASK_RATE_LIMIT_MAX`, `UPLOAD_RATE_LIMIT_MAX`, `QUIZ_RATE_LIMIT_MAX`, `MAX_UPLOAD_MB`).
+3. Copy your deployed Vercel domain (e.g. `your-app.vercel.app`) into **Firebase Console -> Authentication -> Settings -> Authorized domains** so **Continue with Google** works on your live URL.
+
+### Deploy to Google Cloud Run / Render (Docker)
+
+Use the included `Dockerfile` (`PORT=8080`, `EMBEDDING_PROVIDER=gemini`) if you expect very large PDF uploads that take longer than Vercel's serverless timeout.
+

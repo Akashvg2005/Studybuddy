@@ -245,6 +245,7 @@ def ingest_document(
     embedder: Embedder | None = None,
     chunk_size: int = DEFAULT_CHUNK_TOKENS,
     overlap: int = DEFAULT_OVERLAP_TOKENS,
+    max_chunks: int | None = None,
 ) -> tuple[list[TextChunk], list[list[float]]]:
     """Parse, chunk, and embed ``file_path``."""
     chunks = parse_and_chunk_file(
@@ -254,6 +255,10 @@ def ingest_document(
     )
     if not chunks:
         return [], []
+    if max_chunks is not None and max_chunks > 0 and len(chunks) > max_chunks:
+        raise ValueError(
+            f"Document exceeds maximum allowed {max_chunks} chunks ({len(chunks)} generated)."
+        )
     active_embedder = embedder or get_embedder()
     embeddings = active_embedder.embed_texts([c.text for c in chunks])
     return chunks, embeddings
