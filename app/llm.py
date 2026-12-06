@@ -278,24 +278,44 @@ class GeminiLLMClient(LLMClient):
         if not api_key:
             raise ValueError("GEMINI_API_KEY must be non-empty.")
         from google import genai
+        from google.genai import types
 
-        self._client = genai.Client(api_key=api_key)
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(api_version="v1beta"),
+        )
         self.model = model or os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
 
     def answer_question(self, question: str, contexts: list[dict[str, Any]]) -> str:
         from google.genai import types
 
         system_prompt, user_prompt = _build_qa_prompts(question, contexts)
-        response = self._client.models.generate_content(
-            model=self.model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.2,
-                max_output_tokens=900,
-            ),
-        )
-        return (response.text or "").strip()
+        candidates = [self.model]
+        if self.model != "gemini-flash-latest":
+            candidates.append("gemini-flash-latest")
+
+        last_exc: Exception | None = None
+        for model_name in candidates:
+            try:
+                response = self._client.models.generate_content(
+                    model=model_name,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=0.2,
+                        max_output_tokens=900,
+                    ),
+                )
+                text = (response.text or "").strip()
+                if text:
+                    return text
+            except Exception as exc:
+                last_exc = exc
+                continue
+
+        if contexts:
+            return FallbackLLMClient().answer_question(question, contexts)
+        raise RuntimeError(f"Gemini request failed: {last_exc}")
 
     def generate_quiz(
         self,

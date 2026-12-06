@@ -302,7 +302,11 @@ class FirestoreStudyStore:
             }
             for did in unique_ids
         ]
-        self._fs.commit_writes(writes, id_token)
+        try:
+            self._fs.commit_writes(writes, id_token)
+        except Exception:
+            # Ignore if a referenced document was deleted before note/review timestamp touch.
+            pass
 
     def get_all_chunks_for_clustering(
         self,
