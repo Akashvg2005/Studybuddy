@@ -3,9 +3,18 @@ import { UploadCloud } from "lucide-react";
 
 const STAGES = ["uploading", "chunking", "embedding", "clustering"];
 
-export function UploadDropzone({ onFilesSelected, activeUpload }) {
+export function UploadDropzone({
+  onFilesSelected,
+  activeUpload,
+  documentCount = 0,
+  uploadLimits = { maxFileSizeMB: 10, maxFilesPerUser: 15, maxBatchFiles: 3 },
+}) {
   const inputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
+  const maxFiles = uploadLimits?.maxFilesPerUser ?? 15;
+  const maxMB = uploadLimits?.maxFileSizeMB ?? 10;
+  const maxBatch = uploadLimits?.maxBatchFiles ?? 3;
+  const atLimit = documentCount >= maxFiles;
 
   const handleDrop = (e) => {
     e.preventDefault();
@@ -18,7 +27,7 @@ export function UploadDropzone({ onFilesSelected, activeUpload }) {
   const handleKeyDown = (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      inputRef.current?.click();
+      if (!activeUpload) inputRef.current?.click();
     }
   };
 
@@ -39,9 +48,11 @@ export function UploadDropzone({ onFilesSelected, activeUpload }) {
       className={`rounded-[16px] border-2 border-dashed p-5 text-center transition-all duration-250 ${
         activeUpload ? "cursor-default" : "cursor-pointer"
       } ${
-        dragOver
-          ? "border-[#d6b88d] bg-[#2e2820]"
-          : "border-[#2f3137] bg-[#161719]/60 hover:border-[#d6b88d] hover:bg-[#2e2820]/60"
+        atLimit
+          ? "border-[#d47459]/50 bg-[#301f1b]/45"
+          : dragOver
+            ? "border-[#d6b88d] bg-[#2e2820]"
+            : "border-[#2f3137] bg-[#161719]/60 hover:border-[#d6b88d] hover:bg-[#2e2820]/60"
       }`}
     >
       <input
@@ -106,10 +117,14 @@ export function UploadDropzone({ onFilesSelected, activeUpload }) {
             <UploadCloud className="w-5 h-5" />
           </div>
           <p className="text-[13.5px] font-medium text-[#f2ece1]">
-            Drop PDF, .md, or .txt files here
+            {atLimit
+              ? `File limit reached (${documentCount}/${maxFiles})`
+              : "Drop PDF, .md, or .txt files here"}
           </p>
           <p className="text-[12px] text-[#878073]">
-            or click to browse · auto-chunked &amp; mapped
+            {atLimit
+              ? "Delete a document below to upload a new file"
+              : `${documentCount}/${maxFiles} files · max ${maxMB} MB each · up to ${maxBatch} at once`}
           </p>
         </div>
       )}

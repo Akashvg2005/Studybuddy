@@ -1,7 +1,14 @@
 import React from "react";
 
-export function SourceDepthToggle({ value, onChange }) {
+export function SourceDepthToggle({
+  value,
+  onChange,
+  documentCount = 0,
+  uploadLimits = { maxFileSizeMB: 10, maxFilesPerUser: 15 },
+}) {
   const options = [3, 5, 8];
+  const maxFiles = uploadLimits?.maxFilesPerUser ?? 15;
+  const maxMB = uploadLimits?.maxFileSizeMB ?? 10;
 
   return (
     <div className="flex flex-col items-center gap-1.5 mt-2.5">
@@ -35,8 +42,8 @@ export function SourceDepthToggle({ value, onChange }) {
           Tutor mode
         </span>
       </div>
-      <p className="text-[11.5px] text-[#878073]">
-        StudyBuddy answers from your notes and cites each source.
+      <p className="text-[11.5px] text-[#878073] text-center">
+        StudyBuddy answers from your notes · {documentCount}/{maxFiles} files · PDF, .md, .txt up to {maxMB} MB
       </p>
     </div>
   );

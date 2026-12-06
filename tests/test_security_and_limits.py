@@ -150,3 +150,39 @@ def test_upload_and_quiz_rate_limits_and_vercel_entrypoint(tmp_path: Path):
 
     assert vercel_app is not None
 
+
+def test_max_documents_per_user_limit(tmp_path: Path):
+    store = StudyStore(data_dir=tmp_path / "data")
+    app = create_app(
+        store=store,
+        embedder=DeterministicKeywordEmbedder(),
+        llm=FallbackLLMClient(),
+        max_documents_per_user=2,
+    )
+    client = TestClient(app)
+
+    health = client.get("/api/health").json()
+    assert health["limits"]["max_documents"] == 2
+
+    assert (
+        client.post(
+            "/api/upload",
+            files={"file": ("one.txt", b"First study document on neural networks.", "text/plain")},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/upload",
+            files={"file": ("two.txt", b"Second study document on organic chemistry.", "text/plain")},
+        ).status_code
+        == 200
+    )
+
+    blocked = client.post(
+        "/api/upload",
+        files={"file": ("three.txt", b"Third document exceeds max_documents limit.", "text/plain")},
+    )
+    assert blocked.status_code == 400
+    assert "maximum 2 files allowed" in blocked.json()["detail"].lower()
+

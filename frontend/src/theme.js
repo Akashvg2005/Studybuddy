@@ -52,6 +52,13 @@ export const THEME = {
   },
 };
 
+export const UPLOAD_LIMITS = {
+  maxFileSizeMB: 10,
+  maxFilesPerUser: 15,
+  maxBatchFiles: 3,
+  acceptedExtensions: [".pdf", ".md", ".txt"],
+};
+
 export function getClusterColor(clusterId = 0) {
   const idx = Math.abs(Number(clusterId) || 0) % THEME.clusterPalette.length;
   return THEME.clusterPalette[idx];

@@ -1,5 +1,5 @@
 import React, { useRef } from "react";
-import { ArrowUp, Plus, Square } from "lucide-react";
+import { ArrowUp, Paperclip, Square } from "lucide-react";
 
 export function Composer({
   value,
@@ -7,10 +7,18 @@ export function Composer({
   onSend,
   onStop,
   onAttach,
+  onUploadFiles,
   isStreaming,
   disabled,
+  isUploading = false,
+  documentCount = 0,
+  uploadLimits = { maxFileSizeMB: 10, maxFilesPerUser: 15, maxBatchFiles: 3 },
 }) {
   const textareaRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const maxFiles = uploadLimits?.maxFilesPerUser ?? 15;
+  const maxMB = uploadLimits?.maxFileSizeMB ?? 10;
+  const atFileLimit = documentCount >= maxFiles;
 
   const resize = () => {
     const el = textareaRef.current;
@@ -45,6 +53,15 @@ export function Composer({
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
 
+  const handleAttachClick = () => {
+    if (isUploading) return;
+    if (onUploadFiles && fileInputRef.current) {
+      fileInputRef.current.click();
+    } else {
+      onAttach?.();
+    }
+  };
+
   const canSend = value.trim().length > 0 && !disabled;
 
   return (
@@ -52,14 +69,46 @@ export function Composer({
       onSubmit={handleSubmit}
       className="bg-[#1f2024] border border-[#2f3137] rounded-[28px] shadow-warm-lg p-2 flex items-end gap-2 focus-within:border-[#d6b88d] transition-colors"
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.md,.txt"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            onUploadFiles?.(Array.from(e.target.files));
+            e.target.value = "";
+          }
+        }}
+      />
+
       <button
         type="button"
-        onClick={onAttach}
-        aria-label="Attach or upload study notes"
-        title="Upload notes"
-        className="min-h-[44px] min-w-[44px] rounded-full bg-[#111214] border border-[#2f3137] text-[#f2ece1] hover:border-[#d6b88d] hover:text-[#d6b88d] active:scale-[0.94] flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer"
+        onClick={handleAttachClick}
+        disabled={isUploading}
+        aria-label={
+          atFileLimit
+            ? `File limit reached (${documentCount}/${maxFiles})`
+            : `Upload PDF, .md, or .txt notes (max ${maxMB} MB)`
+        }
+        title={
+          atFileLimit
+            ? `Limit reached (${documentCount}/${maxFiles} files)`
+            : `Attach notes (${documentCount}/${maxFiles} · max ${maxMB} MB)`
+        }
+        className={`min-h-[44px] px-3 rounded-full border flex items-center justify-center gap-1.5 transition-all duration-200 shrink-0 ${
+          isUploading
+            ? "bg-[#111214] border-[#2f3137] text-[#878073] cursor-wait"
+            : atFileLimit
+              ? "bg-[#301f1b]/60 border-[#d47459]/40 text-[#d47459] hover:bg-[#301f1b] cursor-pointer"
+              : "bg-[#111214] border-[#2f3137] text-[#f2ece1] hover:border-[#d6b88d] hover:text-[#d6b88d] active:scale-[0.95] cursor-pointer"
+        }`}
       >
-        <Plus className="w-4 h-4" />
+        <Paperclip className="w-4 h-4 shrink-0" />
+        <span className="hidden sm:inline text-[12px] font-medium">
+          {isUploading ? "Uploading..." : atFileLimit ? `${documentCount}/${maxFiles}` : "Upload"}
+        </span>
       </button>
 
       <textarea
@@ -68,7 +117,7 @@ export function Composer({
         value={value}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
-        placeholder="Ask a question about your notes..."
+        placeholder="Ask a question about your notes, or drop a file here..."
         aria-label="Ask a question"
         className="flex-1 min-w-0 max-h-[160px] resize-none bg-transparent py-2.5 px-1 text-[14.5px] text-[#f2ece1] placeholder-[#878073] focus:outline-none leading-relaxed"
       />

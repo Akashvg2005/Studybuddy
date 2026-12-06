@@ -14,6 +14,7 @@ import { StatCard } from "./components/StatCard";
 import { Toast } from "./components/Toast";
 import { UploadDropzone } from "./components/UploadDropzone";
 import { ViewTransition } from "./components/ViewTransition";
+import { UPLOAD_LIMITS } from "./theme";
 import { authFetch, uploadWithStages } from "./lib/api";
 import {
   ensureFirebaseAuth,
@@ -109,6 +110,7 @@ export default function App() {
   const [libLoading, setLibLoading] = useState(false);
   const [libError, setLibError] = useState("");
   const [activeUpload, setActiveUpload] = useState(null);
+  const [uploadLimits, setUploadLimits] = useState(UPLOAD_LIMITS);
   const [highlightedDocId, setHighlightedDocId] = useState(null);
   const globalUploadInputRef = useRef(null);
 
@@ -140,8 +142,22 @@ export default function App() {
     setDashboard({ summary: {}, documents: [], quiz_history: [], clusters: [] });
   }, []);
 
-  // Initialize Firebase Auth config
+  // Sync backend upload limits & initialize Firebase Auth config
   useEffect(() => {
+    fetch("/api/health")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.limits) {
+          setUploadLimits((prev) => ({
+            ...prev,
+            maxFileSizeMB: data.limits.max_upload_mb ?? prev.maxFileSizeMB,
+            maxFilesPerUser: data.limits.max_documents ?? prev.maxFilesPerUser,
+            maxBatchFiles: data.limits.max_batch_files ?? prev.maxBatchFiles,
+          }));
+        }
+      })
+      .catch(() => {});
+
     let unsub = () => {};
     (async () => {
       try {
@@ -478,9 +494,9 @@ export default function App() {
     }
   };
 
-  // File upload handler (used by TopBar button, Composer +, and Library Dropzone)
+  // File upload handler (used by TopBar button, Chat Composer/Drop, and Library Dropzone)
   const handleUploadFiles = useCallback(
-    async (files) => {
+    async (files, { stayInCurrentTab = false } = {}) => {
       if (!files || files.length === 0) return;
       if (authEnabled && !user) {
         setAuthModalOpen(true);
@@ -488,8 +504,62 @@ export default function App() {
         return;
       }
 
-      setActiveTab("library");
-      for (const file of files) {
+      const maxFiles = uploadLimits?.maxFilesPerUser ?? 15;
+      const maxBatch = uploadLimits?.maxBatchFiles ?? 3;
+      const maxBytes = (uploadLimits?.maxFileSizeMB ?? 10) * 1024 * 1024;
+      const acceptedExts = uploadLimits?.acceptedExtensions ?? [".pdf", ".md", ".txt"];
+
+      const currentCount = (dashboard.documents || []).length;
+      const remainingSlots = Math.max(0, maxFiles - currentCount);
+      if (remainingSlots <= 0) {
+        showToast(
+          `Upload limit reached (${currentCount}/${maxFiles} files). Delete a file in Library first.`,
+          "error"
+        );
+        return;
+      }
+
+      const rawList = Array.from(files);
+      if (rawList.length > maxBatch) {
+        showToast(`Up to ${maxBatch} files can be uploaded at once.`, "error");
+      }
+      const batch = rawList.slice(0, Math.min(maxBatch, remainingSlots));
+      if (rawList.length > remainingSlots && rawList.length <= maxBatch) {
+        showToast(
+          `Only ${remainingSlots} file slot${remainingSlots === 1 ? "" : "s"} left (max ${maxFiles}).`,
+          "error"
+        );
+      }
+
+      const validFiles = [];
+      for (const file of batch) {
+        const lower = (file.name || "").toLowerCase();
+        const hasValidExt = acceptedExts.some((ext) => lower.endsWith(ext));
+        if (!hasValidExt) {
+          showToast(`Unsupported file "${file.name}". Use PDF, .md, or .txt.`, "error");
+          continue;
+        }
+        if (file.size === 0) {
+          showToast(`"${file.name}" is empty.`, "error");
+          continue;
+        }
+        if (file.size > maxBytes) {
+          showToast(
+            `"${file.name}" exceeds the ${uploadLimits?.maxFileSizeMB ?? 10} MB upload limit.`,
+            "error"
+          );
+          continue;
+        }
+        validFiles.push(file);
+      }
+
+      if (validFiles.length === 0) return;
+
+      if (!stayInCurrentTab && activeTab !== "ask") {
+        setActiveTab("library");
+      }
+
+      for (const file of validFiles) {
         try {
           await uploadWithStages(file, getToken, (stage, progress) => {
             setActiveUpload({ filename: file.name, stage, progress });
@@ -502,7 +572,16 @@ export default function App() {
       setActiveUpload(null);
       await loadAllData();
     },
-    [authEnabled, user, getToken, showToast, loadAllData]
+    [
+      authEnabled,
+      user,
+      uploadLimits,
+      dashboard.documents,
+      activeTab,
+      getToken,
+      showToast,
+      loadAllData,
+    ]
   );
 
   const handleDeleteDocument = async (docId) => {
@@ -601,6 +680,9 @@ export default function App() {
         error={chatError}
         onRetry={loadAllData}
         hasDocuments={(dashboard.documents || []).length > 0}
+        documents={dashboard.documents || []}
+        activeUpload={activeUpload}
+        uploadLimits={uploadLimits}
         inputValue={chatInput}
         onInputChange={setChatInput}
         topK={topK}
@@ -610,6 +692,7 @@ export default function App() {
         onSend={handleSendQuestion}
         onStopStreaming={stopStreaming}
         onOpenUpload={() => globalUploadInputRef.current?.click()}
+        onUploadFiles={(files) => handleUploadFiles(files, { stayInCurrentTab: true })}
         onOpenSource={handleOpenSourceInLibrary}
         onShowOnMap={handleShowCitationOnMap}
         onQuizCluster={handleQuizFromMapOrChat}
@@ -727,6 +810,8 @@ export default function App() {
                 <UploadDropzone
                   onFilesSelected={handleUploadFiles}
                   activeUpload={activeUpload}
+                  documentCount={(dashboard.documents || []).length}
+                  uploadLimits={uploadLimits}
                 />
 
                 {(dashboard.documents || []).length === 0 ? (
@@ -767,7 +852,9 @@ export default function App() {
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) {
-            handleUploadFiles(Array.from(e.target.files));
+            handleUploadFiles(Array.from(e.target.files), {
+              stayInCurrentTab: activeTab === "ask",
+            });
             e.target.value = "";
           }
         }}

@@ -100,6 +100,7 @@ def create_app(
     ask_rate_limiter: SlidingWindowRateLimiter | None = None,
     upload_rate_limiter: SlidingWindowRateLimiter | None = None,
     quiz_rate_limiter: SlidingWindowRateLimiter | None = None,
+    max_documents_per_user: int | None = None,
 ) -> FastAPI:
     """Create and configure the StudyBuddy FastAPI application."""
     application = FastAPI(title="StudyBuddy", version="1.2.0")
@@ -140,8 +141,13 @@ def create_app(
     active_ask_limiter = ask_rate_limiter or build_ask_rate_limiter()
     active_upload_limiter = upload_rate_limiter or build_rate_limiter("UPLOAD", default_max=10, default_window=60)
     active_quiz_limiter = quiz_rate_limiter or build_rate_limiter("QUIZ", default_max=10, default_window=60)
-    max_upload_bytes = int(float(os.environ.get("MAX_UPLOAD_MB", "25")) * 1024 * 1024)
+    max_upload_bytes = int(float(os.environ.get("MAX_UPLOAD_MB", "10")) * 1024 * 1024)
     max_chunks_per_doc = int(os.environ.get("MAX_CHUNKS_PER_DOC", "400"))
+    active_max_documents = (
+        max_documents_per_user
+        if max_documents_per_user is not None
+        else int(os.environ.get("MAX_DOCUMENTS_PER_USER", "15"))
+    )
     ingest_lock = threading.Lock()
 
     application.state.store = active_store
@@ -197,6 +203,13 @@ def create_app(
             "embedding_provider": getattr(application.state.embedder, "provider_name", "local"),
             "auth_enabled": is_auth_required,
             "db_backend": db_backend,
+            "limits": {
+                "max_upload_mb": round(max_upload_bytes / (1024 * 1024), 2),
+                "max_documents": active_max_documents,
+                "max_chunks_per_doc": max_chunks_per_doc,
+                "max_batch_files": 3,
+                "supported_extensions": sorted(SUPPORTED_EXTENSIONS),
+            },
         }
 
     @application.get("/api/auth/config")
@@ -230,13 +243,28 @@ def create_app(
                 detail=f"Unsupported file type '{suffix}'. Upload PDF, .md, or .txt files.",
             )
 
+        if active_max_documents > 0:
+            existing_docs = active_store.list_documents(
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+            if len(existing_docs) >= active_max_documents:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Upload limit reached: maximum {active_max_documents} files allowed. "
+                        "Remove an existing document before uploading more."
+                    ),
+                )
+
         content = await file.read()
         if not content:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
         if len(content) > max_upload_bytes:
+            limit_mb = max(1, max_upload_bytes // (1024 * 1024)) if max_upload_bytes > 0 else 0
             raise HTTPException(
                 status_code=413,
-                detail=f"File exceeds the {max_upload_bytes // (1024 * 1024)} MB upload limit.",
+                detail=f"File exceeds the {limit_mb} MB upload limit.",
             )
 
         doc_id = str(uuid.uuid4())
