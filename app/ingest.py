@@ -57,7 +57,12 @@ class SentenceTransformerEmbedder:
         if self._model is None:
             with self._lock:
                 if self._model is None:
-                    from sentence_transformers import SentenceTransformer
+                    try:
+                        from sentence_transformers import SentenceTransformer
+                    except ImportError as exc:
+                        raise RuntimeError(
+                            "Local sentence-transformers is not installed. Set GEMINI_API_KEY in your server environment to use hosted Gemini embeddings."
+                        ) from exc
 
                     self._model = SentenceTransformer(self.model_name)
         return self._model
