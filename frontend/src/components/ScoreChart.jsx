@@ -31,28 +31,28 @@ export function ScoreChart({ history = [] }) {
 
   return (
     <div
-      className="anim-rise bg-[#fffdf8] border border-[#e4ddcf] rounded-[22px] p-5 shadow-warm flex flex-col justify-between"
+      className="anim-rise bg-[#1f2024] border border-[#2f3137] rounded-[22px] p-5 shadow-warm flex flex-col justify-between"
       style={{ "--stagger": "180ms" }}
     >
       <div className="flex items-center justify-between mb-4">
-        <h2 className="font-heading text-[18px] font-semibold text-[#201d18]">
+        <h2 className="font-heading text-[18px] font-semibold text-[#f2ece1]">
           Quiz scores
         </h2>
-        <span className="text-[12px] text-[#8d8577]">
+        <span className="text-[12px] text-[#878073]">
           {history.length === 0 ? "No attempts yet" : `Last ${recent.length} quizzes`}
         </span>
       </div>
 
       {/* 8-bar chart growing up from baseline with 70ms stagger */}
-      <div className="h-[190px] flex items-end gap-2.5 pt-4 pb-2 border-b border-[#e4ddcf]">
+      <div className="h-[190px] flex items-end gap-2.5 pt-4 pb-2 border-b border-[#2f3137]">
         {bars.map((bar, idx) => {
           const isPresent = bar.rawPct !== null;
           const color =
             bar.rawPct >= 75
-              ? "#4f7a62"
+              ? "#6fa388"
               : bar.rawPct >= 45
-                ? "#c99a2e"
-                : "#c4552b";
+                ? "#d9a84e"
+                : "#d47459";
           return (
             <div
               key={bar.key}
@@ -64,7 +64,7 @@ export function ScoreChart({ history = [] }) {
               }
             >
               {isPresent && (
-                <span className="text-[10.5px] font-medium text-[#5c564b]">
+                <span className="text-[10.5px] font-medium text-[#bdb4a4]">
                   {bar.rawPct}%
                 </span>
               )}
@@ -72,7 +72,8 @@ export function ScoreChart({ history = [] }) {
                 className="anim-bar-y w-full rounded-t-[10px]"
                 style={{
                   height: isPresent ? `${bar.pct}%` : "10%",
-                  backgroundColor: isPresent ? color : "#efeae0",
+                  backgroundColor: isPresent ? color : "#111214",
+                  border: isPresent ? "none" : "1px solid #2f3137",
                   "--stagger": `${idx * 70}ms`,
                 }}
               />
@@ -82,7 +83,7 @@ export function ScoreChart({ history = [] }) {
       </div>
 
       {/* Start and end month labels */}
-      <div className="flex items-center justify-between pt-2.5 text-[12px] text-[#8d8577]">
+      <div className="flex items-center justify-between pt-2.5 text-[12px] text-[#878073]">
         <span>{startMonth}</span>
         <span>{endMonth}</span>
       </div>

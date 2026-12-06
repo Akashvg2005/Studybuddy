@@ -7,7 +7,7 @@ import { ClusterLegend } from "./ClusterLegend";
 import { EmptyState } from "./EmptyState";
 import { MapControls } from "./MapControls";
 import { NodeInspector } from "./NodeInspector";
-import { Skeleton } from "./Skeleton";
+import { Skeleton, SmoothLoader } from "./Skeleton";
 
 function createLabelSprite(text, borderHex) {
   const canvas = document.createElement("canvas");
@@ -26,8 +26,8 @@ function createLabelSprite(text, borderHex) {
   const lw = w / dpr;
   const lh = h / dpr;
 
-  ctx.fillStyle = "rgba(255, 253, 248, 0.94)";
-  ctx.strokeStyle = borderHex || "#e4ddcf";
+  ctx.fillStyle = "rgba(31, 32, 36, 0.92)";
+  ctx.strokeStyle = borderHex || "#d6b88d";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.roundRect(1.5, 1.5, lw - 3, lh - 3, 18);
@@ -35,7 +35,7 @@ function createLabelSprite(text, borderHex) {
   ctx.stroke();
 
   ctx.font = font;
-  ctx.fillStyle = "#201d18";
+  ctx.fillStyle = "#f2ece1";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, lw / 2, lh / 2 + 1);
@@ -129,7 +129,7 @@ export function MapCanvas({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#f6f3ec");
+    scene.background = new THREE.Color("#161719");
 
     const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 400);
     camera.position.set(0, 7, 26);
@@ -139,13 +139,43 @@ export function MapCanvas({
     controls.dampingFactor = 0.08;
     controls.minDistance = 4;
     controls.maxDistance = 85;
+    controls.autoRotate = !prefersReducedMotion;
+    controls.autoRotateSpeed = 0.45;
 
-    const ambient = new THREE.AmbientLight(0xfffdf8, 1.15);
-    const dirLight = new THREE.DirectionalLight(0xfff6ea, 0.85);
+    const pauseAutoRotate = () => {
+      controls.autoRotate = false;
+    };
+    controls.addEventListener("start", pauseAutoRotate);
+
+    const ambient = new THREE.AmbientLight(0xf2ece1, 0.9);
+    const dirLight = new THREE.DirectionalLight(0xd6b88d, 1.15);
     dirLight.position.set(14, 24, 18);
-    const fillLight = new THREE.DirectionalLight(0xf6e3d9, 0.45);
+    const fillLight = new THREE.DirectionalLight(0x6fa388, 0.75);
     fillLight.position.set(-14, -8, -14);
     scene.add(ambient, dirLight, fillLight);
+
+    // Subtle drifting sand/ivory starfield behind the graph
+    const starCount = 140;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i += 1) {
+      const r = 34 + ((i * 19) % 45);
+      const theta = i * 2.39996;
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / starCount);
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xd6b88d,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.28,
+      sizeAttenuation: true,
+    });
+    const starField = new THREE.Points(starGeo, starMat);
+    scene.add(starField);
 
     const graphGroup = new THREE.Group();
     scene.add(graphGroup);
@@ -212,9 +242,9 @@ export function MapCanvas({
           edgeGeo.setDrawRange(0, 0);
         }
         const edgeMat = new THREE.LineBasicMaterial({
-          color: 0xcbc2b0,
+          color: 0x464850,
           transparent: true,
-          opacity: 0.65,
+          opacity: 0.58,
         });
         graphGroup.add(new THREE.LineSegments(edgeGeo, edgeMat));
       }
@@ -295,6 +325,9 @@ export function MapCanvas({
     const edgeDuration = totalEdgeVertices > 0 ? 450 : 0;
     let rafId = 0;
 
+    let flyToTarget = null;
+    let flyToCamera = null;
+
     sceneCtxRef.current = {
       camera,
       controls,
@@ -303,11 +336,39 @@ export function MapCanvas({
       boxCenter,
       fitDist,
       hoveredIdRef: () => hoveredIdLocal,
+      flyTo: (targetVec, camVec) => {
+        if (prefersReducedMotion) {
+          controls.target.copy(targetVec);
+          if (camVec) camera.position.copy(camVec);
+          controls.update();
+          return;
+        }
+        flyToTarget = targetVec.clone();
+        flyToCamera = camVec ? camVec.clone() : null;
+      },
     };
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const elapsed = performance.now() - startTime;
+
+      if (!prefersReducedMotion) {
+        starField.rotation.y += 0.00045;
+      }
+
+      if (flyToTarget) {
+        controls.target.lerp(flyToTarget, 0.09);
+        if (flyToCamera) {
+          camera.position.lerp(flyToCamera, 0.09);
+        }
+        if (
+          controls.target.distanceTo(flyToTarget) < 0.06 &&
+          (!flyToCamera || camera.position.distanceTo(flyToCamera) < 0.12)
+        ) {
+          flyToTarget = null;
+          flyToCamera = null;
+        }
+      }
 
       // 1) Draw edges in first
       if (!prefersReducedMotion && edgeGeo && totalEdgeVertices > 0) {
@@ -322,14 +383,18 @@ export function MapCanvas({
 
       for (const mesh of meshList) {
         const nodeElapsed = elapsed - (edgeDuration * 0.65 + mesh.userData.orderIndex * 70);
+        const pulseScale =
+          !prefersReducedMotion && mesh.userData.isSelected
+            ? mesh.userData.baseScale * (1.38 + Math.sin(elapsed * 0.004) * 0.1)
+            : mesh.userData.targetScale;
         if (!prefersReducedMotion && nodeElapsed < 320) {
           const t = Math.max(0, Math.min(1, nodeElapsed / 320));
           const ease = 1 - Math.pow(1 - t, 3);
-          const s = (0.6 + 0.4 * ease) * mesh.userData.targetScale;
+          const s = (0.6 + 0.4 * ease) * pulseScale;
           mesh.scale.setScalar(s);
           mesh.material.opacity = ease * (mesh.userData.targetOpacity ?? 0.96);
         } else {
-          mesh.scale.setScalar(mesh.userData.targetScale);
+          mesh.scale.setScalar(pulseScale);
           mesh.material.opacity = mesh.userData.targetOpacity ?? 0.96;
         }
       }
@@ -349,10 +414,13 @@ export function MapCanvas({
     return () => {
       cancelAnimationFrame(rafId);
       resizeObs.disconnect();
+      controls.removeEventListener("start", pauseAutoRotate);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
       sphereGeo.dispose();
+      starGeo.dispose();
+      starMat.dispose();
       renderer.dispose();
       sceneCtxRef.current = null;
     };
@@ -367,6 +435,7 @@ export function MapCanvas({
     for (const [cid, mesh] of ctx.nodeMeshes.entries()) {
       const node = mesh.userData.node;
       const isSelected = selectedNode?.chunk_id === cid;
+      mesh.userData.isSelected = isSelected;
       const isMatch = matchedIds.has(cid);
       const outsideCluster =
         isolatedClusterId !== null && node.cluster_id !== isolatedClusterId;
@@ -387,6 +456,28 @@ export function MapCanvas({
         mesh.userData.targetOpacity = 0.96;
       }
     }
+
+    if (selectedNode) {
+      const selMesh = ctx.nodeMeshes.get(selectedNode.chunk_id);
+      if (selMesh) {
+        const dir = ctx.camera.position.clone().sub(ctx.controls.target).normalize();
+        const camPos = selMesh.position.clone().add(dir.multiplyScalar(11));
+        ctx.flyTo?.(selMesh.position, camPos);
+      }
+    } else if (isolatedClusterId !== null) {
+      const clusterBox = new THREE.Box3();
+      let count = 0;
+      for (const mesh of ctx.nodeMeshes.values()) {
+        if (mesh.userData.node.cluster_id === isolatedClusterId) {
+          clusterBox.expandByPoint(mesh.position);
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        const center = clusterBox.getCenter(new THREE.Vector3());
+        ctx.flyTo?.(center, null);
+      }
+    }
   }, [searchQuery, matchedIds, isolatedClusterId, selectedNode]);
 
   const zoomBy = (factor) => {
@@ -395,18 +486,16 @@ export function MapCanvas({
     const offset = ctx.camera.position.clone().sub(ctx.controls.target);
     const nextLen = THREE.MathUtils.clamp(offset.length() * factor, 4, 80);
     offset.setLength(nextLen);
-    ctx.camera.position.copy(ctx.controls.target).add(offset);
-    ctx.controls.update();
+    ctx.flyTo?.(ctx.controls.target, ctx.controls.target.clone().add(offset));
   };
 
   const fitView = () => {
     const ctx = sceneCtxRef.current;
     if (!ctx) return;
-    ctx.controls.target.copy(ctx.boxCenter);
-    ctx.camera.position
-      .copy(ctx.boxCenter)
+    const camPos = ctx.boxCenter
+      .clone()
       .add(new THREE.Vector3(0, ctx.fitDist * 0.28, ctx.fitDist));
-    ctx.controls.update();
+    ctx.flyTo?.(ctx.boxCenter, camPos);
   };
 
   const handleToggleCluster = (clusterId) => {
@@ -415,10 +504,11 @@ export function MapCanvas({
 
   if (loading) {
     return (
-      <div className="h-full w-full p-6 flex items-center justify-center">
+      <div className="h-full w-full p-6 flex flex-col items-center justify-center gap-5 bg-[#161719]">
+        <SmoothLoader size="lg" label="Mapping 3D knowledge graph..." />
         <div className="w-full max-w-xl space-y-4">
-          <Skeleton className="h-64 w-full rounded-[22px]" />
-          <div className="flex gap-2">
+          <Skeleton className="h-52 w-full rounded-[22px]" />
+          <div className="flex justify-center gap-2">
             <Skeleton className="h-9 w-32 rounded-full" />
             <Skeleton className="h-9 w-32 rounded-full" />
           </div>
@@ -456,12 +546,12 @@ export function MapCanvas({
   }
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#f6f3ec]">
+    <div className="relative h-full w-full overflow-hidden bg-[#161719]">
       {/* 3D Canvas or 2D Accessible List Fallback */}
       {is2DMode ? (
         <div className="h-full w-full overflow-y-auto p-6 pt-20 pb-24 max-w-4xl mx-auto">
           {/* Animated SVG summary graph */}
-          <div className="bg-[#fffdf8] border border-[#e4ddcf] rounded-[22px] p-4 mb-5 shadow-warm">
+          <div className="bg-[#1f2024] border border-[#2f3137] rounded-[22px] p-4 mb-5 shadow-warm">
             <svg
               viewBox="0 0 600 180"
               className="w-full h-[140px]"
@@ -483,7 +573,7 @@ export function MapCanvas({
                     y1={y1}
                     x2={x2}
                     y2={y2}
-                    stroke="#e4ddcf"
+                    stroke="#2f3137"
                     strokeWidth="1.5"
                     className="anim-edge"
                     style={{ "--dash-len": 260 }}
@@ -531,28 +621,28 @@ export function MapCanvas({
                   role="listitem"
                   onClick={() => onSelectNode(n)}
                   style={{ "--stagger": `${Math.min(idx, 12) * 70}ms` }}
-                  className={`anim-pop text-left bg-[#fffdf8] border rounded-[16px] p-4 shadow-warm transition-all cursor-pointer min-h-[44px] ${
+                  className={`anim-pop card-3d-hover text-left bg-[#1f2024] border rounded-[16px] p-4 shadow-warm cursor-pointer min-h-[44px] ${
                     isSelected
-                      ? "border-[#c4552b] ring-2 ring-[#c4552b]/25"
-                      : "border-[#e4ddcf] hover:border-[#c4552b]"
+                      ? "border-[#d6b88d] ring-2 ring-[#d6b88d]/25"
+                      : "border-[#2f3137] hover:border-[#d6b88d]"
                   } ${dimmed ? "opacity-35" : "opacity-100"}`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#5c564b]">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#bdb4a4]">
                       <span
                         className="w-2.5 h-2.5 rounded-full"
                         style={{ backgroundColor: color }}
                       />
                       {n.cluster_label}
                     </span>
-                    <span className="text-[11px] text-[#8d8577]">
+                    <span className="text-[11px] text-[#878073]">
                       p.{n.page ?? 1}
                     </span>
                   </div>
-                  <div className="font-heading text-[15px] font-semibold text-[#201d18] mb-1 truncate">
+                  <div className="font-heading text-[15px] font-semibold text-[#f2ece1] mb-1 truncate">
                     {n.source_file}
                   </div>
-                  <p className="text-[12.5px] text-[#5c564b] line-clamp-2">{n.preview}</p>
+                  <p className="text-[12.5px] text-[#bdb4a4] line-clamp-2">{n.preview}</p>
                 </button>
               );
             })}
@@ -564,26 +654,26 @@ export function MapCanvas({
 
       {/* Top-left floating status & match pills */}
       <div className="absolute top-4 left-4 z-10 flex items-center gap-2 flex-wrap">
-        <span className="map-glass border border-[#e4ddcf] rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#201d18] flex items-center gap-2 shadow-warm">
-          <span className="w-2 h-2 rounded-full bg-[#4f7a62]" aria-hidden="true" />
+        <span className="map-glass border border-[#2f3137] rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#f2ece1] flex items-center gap-2 shadow-warm">
+          <span className="w-2 h-2 rounded-full bg-[#6fa388]" aria-hidden="true" />
           Ready · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
         </span>
         {searchQuery?.trim() && (
-          <span className="map-glass border border-[#e4ddcf] rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#c4552b] shadow-warm">
+          <span className="map-glass border border-[#2f3137] rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#d6b88d] shadow-warm">
             {matchedIds.size} {matchedIds.size === 1 ? "match" : "matches"}
           </span>
         )}
       </div>
 
-      {/* Hover dark pill tooltip */}
+      {/* Hover high-contrast sand pill tooltip */}
       {hoveredNode && !is2DMode && (
         <div
           role="tooltip"
           style={{ left: tooltipPos.x, top: tooltipPos.y }}
-          className="absolute z-20 pointer-events-none bg-[#201d18] text-[#fffdf8] rounded-full px-3.5 py-1.5 text-[12px] font-medium shadow-warm-lg flex items-center gap-2 max-w-[260px]"
+          className="absolute z-20 pointer-events-none bg-[#f2ece1] text-[#161719] rounded-full px-3.5 py-1.5 text-[12px] font-medium shadow-warm-lg flex items-center gap-2 max-w-[260px]"
         >
           <span className="truncate">{hoveredNode.source_file}</span>
-          <span className="text-[#e4ddcf] shrink-0">
+          <span className="text-[#5c564b] shrink-0">
             · {clusterCountMap.get(hoveredNode.cluster_id) || 1} chunks
           </span>
         </div>

@@ -42,23 +42,21 @@ export function TopBar({
 
   return (
     <header
-      className="anim-rise shrink-0 bg-[#fffdf8] border-b border-[#e4ddcf] px-4 py-3 min-[820px]:px-7 min-[820px]:py-3.5 flex items-center justify-between gap-4"
+      className="anim-rise shrink-0 bg-[#1f2024] border-b border-[#2f3137] px-4 py-3 min-[820px]:px-7 min-[820px]:py-3.5 flex items-center justify-between gap-4"
       style={{ "--stagger": "60ms" }}
     >
-      {/* Animated page title on tab switch */}
       <div key={activeTab} className="anim-title min-w-0">
-        <h1 className="font-heading text-[21px] min-[820px]:text-[24px] font-semibold tracking-tight text-[#201d18] leading-tight truncate">
+        <h1 className="font-heading text-[21px] min-[820px]:text-[24px] font-semibold tracking-tight text-[#f2ece1] leading-tight truncate">
           {meta.title}
         </h1>
-        <p className="text-[12.5px] text-[#5c564b] truncate hidden sm:block">
+        <p className="text-[12.5px] text-[#bdb4a4] truncate hidden sm:block">
           {meta.subtitle}
         </p>
       </div>
 
       <div className="flex items-center gap-2.5 shrink-0">
-        {/* Pill search field hidden below 820px */}
-        <div className="hidden min-[820px]:flex items-center gap-2 bg-[#efeae0] border border-[#e4ddcf] rounded-full px-3.5 min-h-[44px] w-[260px] lg:w-[300px] focus-within:border-[#c4552b] focus-within:bg-[#fffdf8] transition-colors">
-          <Search className="w-4 h-4 text-[#8d8577] shrink-0" aria-hidden="true" />
+        <div className="hidden min-[820px]:flex items-center gap-2 bg-[#111214] border border-[#2f3137] rounded-full px-3.5 min-h-[44px] w-[260px] lg:w-[300px] focus-within:border-[#d6b88d] transition-colors">
+          <Search className="w-4 h-4 text-[#878073] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="search"
@@ -66,30 +64,29 @@ export function TopBar({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search concepts or notes..."
             aria-label="Search concepts or notes"
-            className="w-full bg-transparent text-[13.5px] text-[#201d18] placeholder-[#8d8577] focus:outline-none"
+            className="w-full bg-transparent text-[13.5px] text-[#f2ece1] placeholder-[#878073] focus:outline-none"
           />
           {searchQuery ? (
             <button
               type="button"
               onClick={() => onSearchChange("")}
               aria-label="Clear search"
-              className="text-[#8d8577] hover:text-[#201d18] p-1 cursor-pointer"
+              className="text-[#878073] hover:text-[#f2ece1] p-1 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           ) : (
-            <kbd className="text-[11px] font-medium text-[#8d8577] bg-[#fffdf8] border border-[#e4ddcf] rounded-full px-2 py-0.5 shrink-0">
+            <kbd className="text-[11px] font-medium text-[#bdb4a4] bg-[#1f2024] border border-[#2f3137] rounded-full px-2 py-0.5 shrink-0">
               ⌘K
             </kbd>
           )}
         </div>
 
-        {/* Upload notes pill button */}
         <button
           type="button"
           onClick={onOpenUpload}
           style={{ transitionTimingFunction: "cubic-bezier(.2,.7,.2,1)" }}
-          className="min-h-[44px] px-4 py-2 rounded-full bg-[#c4552b] text-[#fffdf8] text-[13.5px] font-medium flex items-center gap-1.5 shadow-warm hover:bg-[#b14821] active:scale-[0.98] transition-all duration-300 cursor-pointer"
+          className="min-h-[44px] px-4 py-2 rounded-full bg-[#d6b88d] text-[#161719] text-[13.5px] font-semibold flex items-center gap-1.5 shadow-warm hover:bg-[#e3c9a2] hover:-translate-y-[1px] active:scale-[0.97] transition-all duration-250 cursor-pointer"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           <span>Upload notes</span>

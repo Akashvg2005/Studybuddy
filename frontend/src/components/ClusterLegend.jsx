@@ -19,21 +19,24 @@ export function ClusterLegend({ clusters = [], isolatedClusterId, onToggleCluste
             onClick={() => onToggleCluster(cluster.id)}
             aria-pressed={isIsolated}
             style={{ transitionTimingFunction: "cubic-bezier(.2,.7,.2,1)" }}
-            className={`map-glass min-h-[38px] px-3 py-1.5 rounded-full border text-[12px] font-medium flex items-center gap-2 shadow-warm transition-all duration-250 cursor-pointer ${
+            className={`map-glass min-h-[38px] px-3 py-1.5 rounded-full border text-[12px] font-medium flex items-center gap-2 shadow-warm hover:-translate-y-0.5 active:scale-[0.96] transition-all duration-250 cursor-pointer ${
               isIsolated
-                ? "border-[#201d18] bg-[#201d18] text-[#fffdf8]"
-                : "border-[#e4ddcf] text-[#201d18] hover:border-[#c4552b]"
+                ? "border-[#d6b88d] bg-[#d6b88d] text-[#161719]"
+                : "border-[#2f3137] text-[#f2ece1] hover:border-[#d6b88d]"
             }`}
           >
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: color }}
+              style={{
+                backgroundColor: isIsolated ? "#161719" : color,
+                boxShadow: isIsolated ? "none" : `0 0 8px ${color}66`,
+              }}
               aria-hidden="true"
             />
             <span className="truncate max-w-[150px]">{cluster.label}</span>
             <span
               className={`text-[11px] ${
-                isIsolated ? "text-[#efeae0]" : "text-[#8d8577]"
+                isIsolated ? "text-[#161719]/75" : "text-[#878073]"
               }`}
             >
               {cluster.chunk_count}

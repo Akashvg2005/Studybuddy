@@ -9,7 +9,7 @@ export function SourceDepthToggle({ value, onChange }) {
         <div
           role="radiogroup"
           aria-label="Source retrieval depth"
-          className="inline-flex items-center p-1 rounded-full bg-[#efeae0] border border-[#e4ddcf]"
+          className="inline-flex items-center p-1 rounded-full bg-[#111214] border border-[#2f3137]"
         >
           {options.map((opt) => {
             const active = value === opt;
@@ -20,10 +20,10 @@ export function SourceDepthToggle({ value, onChange }) {
                 role="radio"
                 aria-checked={active}
                 onClick={() => onChange(opt)}
-                className={`min-h-[34px] px-3 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
+                className={`min-h-[34px] px-3 rounded-full text-[12px] font-medium active:scale-[0.96] transition-all duration-200 cursor-pointer ${
                   active
-                    ? "bg-[#fffdf8] text-[#201d18] shadow-warm"
-                    : "text-[#5c564b] hover:text-[#201d18]"
+                    ? "bg-[#d6b88d] text-[#161719] shadow-warm font-semibold"
+                    : "text-[#bdb4a4] hover:text-[#f2ece1]"
                 }`}
               >
                 Top {opt}
@@ -31,11 +31,11 @@ export function SourceDepthToggle({ value, onChange }) {
             );
           })}
         </div>
-        <span className="text-[12px] font-medium text-[#5c564b] px-2.5 py-1 rounded-full bg-[#fffdf8] border border-[#e4ddcf]">
+        <span className="text-[12px] font-medium text-[#bdb4a4] px-2.5 py-1 rounded-full bg-[#1f2024] border border-[#2f3137]">
           Tutor mode
         </span>
       </div>
-      <p className="text-[11.5px] text-[#8d8577]">
+      <p className="text-[11.5px] text-[#878073]">
         StudyBuddy answers from your notes and cites each source.
       </p>
     </div>

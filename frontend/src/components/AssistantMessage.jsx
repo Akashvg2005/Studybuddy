@@ -17,7 +17,7 @@ function renderFormattedText(text, citations, onOpenSource) {
       const tok = match[0];
       if (tok.startsWith("**") && tok.endsWith("**")) {
         parts.push(
-          <strong key={`${lineIdx}-${match.index}`} className="font-semibold text-[#201d18]">
+          <strong key={`${lineIdx}-${match.index}`} className="font-semibold text-[#f2ece1]">
             {tok.slice(2, -2)}
           </strong>
         );
@@ -25,7 +25,7 @@ function renderFormattedText(text, citations, onOpenSource) {
         parts.push(
           <code
             key={`${lineIdx}-${match.index}`}
-            className="px-1.5 py-0.5 rounded bg-[#efeae0] text-[#201d18] text-[13.5px] font-mono"
+            className="px-1.5 py-0.5 rounded bg-[#111214] border border-[#2f3137] text-[#d6b88d] text-[13.5px] font-mono"
           >
             {tok.slice(1, -1)}
           </code>
@@ -87,10 +87,10 @@ export function AssistantMessage({
 
   return (
     <div className="group flex items-start gap-3.5 anim-rise">
-      {/* Small dark circle with italic 's' mark */}
+      {/* Small sand circle with italic 's' mark */}
       <div
         aria-hidden="true"
-        className="w-7 h-7 mt-1 rounded-full bg-[#201d18] text-[#fffdf8] flex items-center justify-center font-heading italic text-[14px] shrink-0"
+        className="w-7 h-7 mt-1 rounded-full bg-[#d6b88d] text-[#161719] font-semibold flex items-center justify-center font-heading italic text-[14px] shrink-0 shadow-warm"
       >
         s
       </div>
@@ -101,23 +101,23 @@ export function AssistantMessage({
             aria-label="Thinking"
             className="flex items-center gap-1.5 py-2.5"
           >
-            <span className="anim-dot w-2 h-2 rounded-full bg-[#c4552b]" />
+            <span className="anim-dot w-2 h-2 rounded-full bg-[#d6b88d]" />
             <span
-              className="anim-dot w-2 h-2 rounded-full bg-[#c4552b]"
+              className="anim-dot w-2 h-2 rounded-full bg-[#d6b88d]"
               style={{ animationDelay: "140ms" }}
             />
             <span
-              className="anim-dot w-2 h-2 rounded-full bg-[#c4552b]"
+              className="anim-dot w-2 h-2 rounded-full bg-[#d6b88d]"
               style={{ animationDelay: "280ms" }}
             />
           </div>
         ) : (
-          <div className="text-[15.5px] leading-[1.72] text-[#201d18] break-words">
+          <div className="text-[15.5px] leading-[1.72] text-[#f2ece1] break-words">
             {renderFormattedText(answer, citations, onOpenSource)}
             {isStreaming && (
               <span
                 aria-hidden="true"
-                className="anim-caret inline-block w-[2px] h-[18px] bg-[#c4552b] align-middle ml-1"
+                className="anim-caret inline-block w-[2px] h-[18px] bg-[#d6b88d] align-middle ml-1"
               />
             )}
           </div>
@@ -131,9 +131,9 @@ export function AssistantMessage({
                 key={cit.chunk_id || idx}
                 type="button"
                 onClick={() => onOpenSource?.(cit)}
-                className="min-h-[34px] pl-1.5 pr-3 py-1 rounded-full bg-[#fffdf8] border border-[#e4ddcf] hover:border-[#c4552b] text-[12px] text-[#5c564b] hover:text-[#201d18] flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-[34px] pl-1.5 pr-3 py-1 rounded-full bg-[#1f2024] border border-[#2f3137] hover:border-[#d6b88d] text-[12px] text-[#bdb4a4] hover:text-[#f2ece1] hover:-translate-y-0.5 active:scale-[0.97] flex items-center gap-1.5 transition-all duration-200 cursor-pointer"
               >
-                <span className="w-5 h-5 rounded-full bg-[#f6e3d9] text-[#c4552b] text-[11px] font-semibold flex items-center justify-center">
+                <span className="w-5 h-5 rounded-full bg-[#2e2820] text-[#d6b88d] text-[11px] font-semibold flex items-center justify-center">
                   {idx + 1}
                 </span>
                 <span className="truncate max-w-[180px] font-medium">
@@ -153,9 +153,9 @@ export function AssistantMessage({
                 onClick={handleCopy}
                 aria-label="Copy answer"
                 title="Copy"
-                className="min-h-[36px] min-w-[36px] px-2.5 rounded-full text-[12px] text-[#5c564b] hover:bg-[#efeae0] hover:text-[#201d18] flex items-center gap-1 transition-colors cursor-pointer"
+                className="min-h-[36px] min-w-[36px] px-2.5 rounded-full text-[12px] text-[#bdb4a4] hover:bg-[#27292f] hover:text-[#f2ece1] active:scale-[0.95] flex items-center gap-1 transition-all duration-200 cursor-pointer"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-[#4f7a62]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check className="w-3.5 h-3.5 text-[#6fa388]" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copied ? "Copied" : "Copy"}</span>
               </button>
 
@@ -165,10 +165,10 @@ export function AssistantMessage({
                 aria-label="Helpful answer"
                 aria-pressed={liked}
                 title="Thumbs up"
-                className={`min-h-[36px] min-w-[36px] px-2.5 rounded-full text-[12px] flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`min-h-[36px] min-w-[36px] px-2.5 rounded-full text-[12px] active:scale-[0.95] flex items-center gap-1 transition-all duration-200 cursor-pointer ${
                   liked
-                    ? "bg-[#e4efe8] text-[#4f7a62]"
-                    : "text-[#5c564b] hover:bg-[#efeae0] hover:text-[#201d18]"
+                    ? "bg-[#1c2a23] text-[#6fa388] border border-[#6fa388]/30"
+                    : "text-[#bdb4a4] hover:bg-[#27292f] hover:text-[#f2ece1]"
                 }`}
               >
                 <ThumbsUp className="w-3.5 h-3.5" />
@@ -180,7 +180,7 @@ export function AssistantMessage({
                   onClick={() => onShowOnMap?.(primaryCit)}
                   aria-label="Show source on map"
                   title="Show on map"
-                  className="min-h-[36px] px-2.5 rounded-full text-[12px] text-[#5c564b] hover:bg-[#efeae0] hover:text-[#201d18] flex items-center gap-1 transition-colors cursor-pointer"
+                  className="min-h-[36px] px-2.5 rounded-full text-[12px] text-[#bdb4a4] hover:bg-[#27292f] hover:text-[#f2ece1] active:scale-[0.95] flex items-center gap-1 transition-all duration-200 cursor-pointer"
                 >
                   <MapPin className="w-3.5 h-3.5" />
                   <span>Show on map</span>
@@ -193,14 +193,14 @@ export function AssistantMessage({
                 <button
                   type="button"
                   onClick={() => onShowOnMap?.(primaryCit)}
-                  className="min-h-[34px] px-3 py-1 rounded-full bg-[#efeae0] hover:bg-[#e4ddcf] text-[12px] font-medium text-[#201d18] transition-colors cursor-pointer"
+                  className="min-h-[34px] px-3 py-1 rounded-full bg-[#27292f] hover:bg-[#2f3137] border border-[#2f3137] text-[12px] font-medium text-[#f2ece1] active:scale-[0.96] transition-all duration-200 cursor-pointer"
                 >
                   Show me on the map
                 </button>
                 <button
                   type="button"
                   onClick={() => onQuizCluster?.(primaryCit.topic_cluster)}
-                  className="min-h-[34px] px-3 py-1 rounded-full bg-[#f6e3d9] hover:bg-[#efd3c4] text-[12px] font-medium text-[#c4552b] transition-colors cursor-pointer"
+                  className="min-h-[34px] px-3 py-1 rounded-full bg-[#2e2820] hover:bg-[#d6b88d]/20 border border-[#d6b88d]/30 text-[12px] font-medium text-[#d6b88d] active:scale-[0.96] transition-all duration-200 cursor-pointer"
                 >
                   Quiz me on this
                 </button>

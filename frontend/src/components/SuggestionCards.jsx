@@ -41,8 +41,8 @@ export function SuggestionCards({ hasDocuments, onSelectPrompt }) {
 
   return (
     <div className="my-auto py-8 px-2 max-w-[680px] mx-auto w-full text-center">
-      <h2 className="anim-rise font-heading text-[28px] min-[820px]:text-[34px] font-semibold tracking-tight text-[#201d18] mb-6">
-        What are we <span className="text-[#c4552b] italic">studying</span> today?
+      <h2 className="anim-rise font-heading text-[28px] min-[820px]:text-[34px] font-semibold tracking-tight text-[#f2ece1] mb-6">
+        What are we <span className="text-[#d6b88d] italic">studying</span> today?
       </h2>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
@@ -55,12 +55,12 @@ export function SuggestionCards({ hasDocuments, onSelectPrompt }) {
               "--stagger": `${(idx + 1) * 60}ms`,
               transitionTimingFunction: "cubic-bezier(.2,.7,.2,1)",
             }}
-            className="anim-rise bg-[#fffdf8] border border-[#e4ddcf] rounded-[16px] p-4 shadow-warm hover:border-[#c4552b] hover:-translate-y-0.5 transition-all duration-300 cursor-pointer min-h-[44px]"
+            className="anim-rise card-3d-hover bg-[#1f2024] border border-[#2f3137] rounded-[16px] p-4 shadow-warm hover:border-[#d6b88d] cursor-pointer min-h-[44px]"
           >
-            <div className="text-[13px] font-semibold text-[#201d18] mb-1">
+            <div className="text-[13px] font-semibold text-[#f2ece1] mb-1">
               {item.label}
             </div>
-            <div className="text-[13px] text-[#5c564b] leading-snug">
+            <div className="text-[13px] text-[#bdb4a4] leading-snug">
               {item.question}
             </div>
           </button>

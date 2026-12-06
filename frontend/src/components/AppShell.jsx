@@ -13,7 +13,7 @@ export function AppShell({
   children,
 }) {
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#f6f3ec] text-[#201d18] flex flex-col min-[820px]:flex-row">
+    <div className="h-screen w-screen overflow-hidden bg-[#161719] text-[#f2ece1] flex flex-col min-[820px]:flex-row">
       <TabNav
         activeTab={activeTab}
         onSelectTab={onSelectTab}

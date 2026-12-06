@@ -64,18 +64,18 @@ export function AuthModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="anim-backdrop fixed inset-0 z-50 bg-[#201d18]/25 backdrop-blur-md flex items-center justify-center p-4"
+      className="anim-backdrop fixed inset-0 z-50 bg-[#0b0c0d]/70 backdrop-blur-md flex items-center justify-center p-4"
     >
-      <div className="anim-modal w-full max-w-[390px] bg-[#fffdf8] border border-[#e4ddcf] rounded-[28px] shadow-warm-lg p-6">
+      <div className="anim-modal w-full max-w-[390px] bg-[#1f2024] border border-[#2f3137] rounded-[28px] shadow-warm-lg p-6">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h2
               id="authModalHeading"
-              className="font-heading text-[22px] font-semibold text-[#201d18]"
+              className="font-heading text-[22px] font-semibold text-[#f2ece1]"
             >
               {user ? "Your account" : "Welcome to StudyBuddy"}
             </h2>
-            <p className="text-[13px] text-[#5c564b] mt-0.5">
+            <p className="text-[13px] text-[#bdb4a4] mt-0.5">
               {user
                 ? "Your notes and quizzes sync privately to Firebase."
                 : "Sign in to sync your 3D map, notes, and quiz mastery."}
@@ -85,7 +85,7 @@ export function AuthModal({
             type="button"
             onClick={onClose}
             aria-label="Close sign in dialog"
-            className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 rounded-full flex items-center justify-center text-[#5c564b] hover:bg-[#efeae0] hover:text-[#201d18] transition-colors cursor-pointer"
+            className="min-h-[44px] min-w-[44px] -mt-2 -mr-2 rounded-full flex items-center justify-center text-[#bdb4a4] hover:bg-[#27292f] hover:text-[#f2ece1] active:scale-[0.94] transition-all duration-200 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -93,24 +93,24 @@ export function AuthModal({
 
         {user ? (
           <div className="space-y-4">
-            <div className="rounded-[16px] bg-[#efeae0] p-4 flex items-center gap-3">
+            <div className="rounded-[16px] bg-[#111214] border border-[#2f3137] p-4 flex items-center gap-3">
               {user.photoURL ? (
                 <img
                   src={user.photoURL}
                   alt=""
                   referrerPolicy="no-referrer"
-                  className="w-11 h-11 rounded-full object-cover border border-[#e4ddcf]"
+                  className="w-11 h-11 rounded-full object-cover border border-[#2f3137]"
                 />
               ) : (
-                <span className="w-11 h-11 rounded-full bg-[#201d18] text-[#fffdf8] flex items-center justify-center font-semibold">
+                <span className="w-11 h-11 rounded-full bg-[#d6b88d] text-[#161719] flex items-center justify-center font-semibold">
                   {(user.displayName || user.email || "S").charAt(0).toUpperCase()}
                 </span>
               )}
               <div className="min-w-0">
-                <div className="text-[14px] font-semibold text-[#201d18] truncate">
+                <div className="text-[14px] font-semibold text-[#f2ece1] truncate">
                   {user.displayName || "Learner"}
                 </div>
-                <div className="text-[12.5px] text-[#5c564b] truncate">
+                <div className="text-[12.5px] text-[#bdb4a4] truncate">
                   {user.email}
                 </div>
               </div>
@@ -122,20 +122,20 @@ export function AuthModal({
                 await onSignOut();
                 onClose();
               }}
-              className="w-full min-h-[44px] rounded-full bg-[#201d18] text-[#fffdf8] text-[13.5px] font-medium hover:bg-[#353028] transition-colors cursor-pointer"
+              className="w-full min-h-[44px] rounded-full bg-[#d6b88d] text-[#161719] text-[13.5px] font-semibold hover:bg-[#e5cba4] active:scale-[0.98] transition-all duration-200 cursor-pointer"
             >
               Sign out
             </button>
           </div>
         ) : !authEnabled ? (
           <div className="space-y-4">
-            <p className="text-[13.5px] text-[#5c564b]">
+            <p className="text-[13.5px] text-[#bdb4a4]">
               Firebase Authentication is disabled in this local environment.
             </p>
             <button
               type="button"
               onClick={onClose}
-              className="w-full min-h-[44px] rounded-full bg-[#201d18] text-[#fffdf8] text-[13.5px] font-medium cursor-pointer"
+              className="w-full min-h-[44px] rounded-full bg-[#d6b88d] text-[#161719] text-[13.5px] font-semibold hover:bg-[#e5cba4] cursor-pointer"
             >
               Continue locally
             </button>
@@ -145,7 +145,7 @@ export function AuthModal({
             {/* Pill segmented tabs */}
             <div
               role="tablist"
-              className="grid grid-cols-2 p-1 rounded-full bg-[#efeae0] border border-[#e4ddcf]"
+              className="grid grid-cols-2 p-1 rounded-full bg-[#111214] border border-[#2f3137]"
             >
               <button
                 type="button"
@@ -157,8 +157,8 @@ export function AuthModal({
                 }}
                 className={`min-h-[38px] rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
                   mode === "login"
-                    ? "bg-[#fffdf8] text-[#201d18] shadow-warm"
-                    : "text-[#5c564b] hover:text-[#201d18]"
+                    ? "bg-[#27292f] text-[#f2ece1] shadow-warm"
+                    : "text-[#878073] hover:text-[#f2ece1]"
                 }`}
               >
                 Sign in
@@ -173,8 +173,8 @@ export function AuthModal({
                 }}
                 className={`min-h-[38px] rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
                   mode === "register"
-                    ? "bg-[#fffdf8] text-[#201d18] shadow-warm"
-                    : "text-[#5c564b] hover:text-[#201d18]"
+                    ? "bg-[#27292f] text-[#f2ece1] shadow-warm"
+                    : "text-[#878073] hover:text-[#f2ece1]"
                 }`}
               >
                 Register
@@ -186,7 +186,7 @@ export function AuthModal({
               type="button"
               disabled={busy}
               onClick={handleGoogle}
-              className="w-full min-h-[44px] px-4 rounded-full bg-[#fffdf8] border border-[#e4ddcf] hover:border-[#c4552b] text-[13.5px] font-medium text-[#201d18] flex items-center justify-center gap-2.5 shadow-warm transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full min-h-[44px] px-4 rounded-full bg-[#161719] border border-[#2f3137] hover:border-[#d6b88d] text-[13.5px] font-medium text-[#f2ece1] flex items-center justify-center gap-2.5 shadow-warm active:scale-[0.98] transition-all duration-200 cursor-pointer disabled:opacity-60"
             >
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                 <path
@@ -209,16 +209,16 @@ export function AuthModal({
               <span>Continue with Google</span>
             </button>
 
-            <div className="flex items-center gap-3 text-[12px] text-[#8d8577]">
-              <span className="h-px flex-1 bg-[#e4ddcf]" />
+            <div className="flex items-center gap-3 text-[12px] text-[#878073]">
+              <span className="h-px flex-1 bg-[#2f3137]" />
               <span>or use email</span>
-              <span className="h-px flex-1 bg-[#e4ddcf]" />
+              <span className="h-px flex-1 bg-[#2f3137]" />
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-3">
               {mode === "register" && (
                 <label className="block space-y-1">
-                  <span className="text-[12.5px] font-medium text-[#5c564b]">
+                  <span className="text-[12.5px] font-medium text-[#bdb4a4]">
                     Name
                   </span>
                   <input
@@ -226,13 +226,13 @@ export function AuthModal({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Alex Rivera"
-                    className="w-full min-h-[44px] px-3.5 rounded-[14px] bg-[#efeae0] border border-[#e4ddcf] text-[14px] text-[#201d18] focus:bg-[#fffdf8] focus:border-[#c4552b] focus:outline-none"
+                    className="w-full min-h-[44px] px-3.5 rounded-[14px] bg-[#111214] border border-[#2f3137] text-[14px] text-[#f2ece1] placeholder-[#878073] focus:bg-[#161719] focus:border-[#d6b88d] focus:outline-none"
                   />
                 </label>
               )}
 
               <label className="block space-y-1">
-                <span className="text-[12.5px] font-medium text-[#5c564b]">
+                <span className="text-[12.5px] font-medium text-[#bdb4a4]">
                   Email
                 </span>
                 <input
@@ -241,12 +241,12 @@ export function AuthModal({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full min-h-[44px] px-3.5 rounded-[14px] bg-[#efeae0] border border-[#e4ddcf] text-[14px] text-[#201d18] focus:bg-[#fffdf8] focus:border-[#c4552b] focus:outline-none"
+                  className="w-full min-h-[44px] px-3.5 rounded-[14px] bg-[#111214] border border-[#2f3137] text-[14px] text-[#f2ece1] placeholder-[#878073] focus:bg-[#161719] focus:border-[#d6b88d] focus:outline-none"
                 />
               </label>
 
               <label className="block space-y-1">
-                <span className="text-[12.5px] font-medium text-[#5c564b]">
+                <span className="text-[12.5px] font-medium text-[#bdb4a4]">
                   Password
                 </span>
                 <input
@@ -256,14 +256,14 @@ export function AuthModal({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="At least 6 characters"
-                  className="w-full min-h-[44px] px-3.5 rounded-[14px] bg-[#efeae0] border border-[#e4ddcf] text-[14px] text-[#201d18] focus:bg-[#fffdf8] focus:border-[#c4552b] focus:outline-none"
+                  className="w-full min-h-[44px] px-3.5 rounded-[14px] bg-[#111214] border border-[#2f3137] text-[14px] text-[#f2ece1] placeholder-[#878073] focus:bg-[#161719] focus:border-[#d6b88d] focus:outline-none"
                 />
               </label>
 
               {error && (
                 <div
                   role="alert"
-                  className="rounded-[12px] bg-[#f6e3d9] border border-[#c4552b]/40 px-3 py-2 text-[12.5px] text-[#c4552b]"
+                  className="rounded-[12px] bg-[#301f1b] border border-[#d47459]/40 px-3 py-2 text-[12.5px] text-[#d47459]"
                 >
                   {error}
                 </div>
@@ -272,7 +272,7 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full min-h-[44px] rounded-full bg-[#201d18] text-[#fffdf8] text-[13.5px] font-medium hover:bg-[#353028] transition-colors cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[44px] rounded-full bg-[#d6b88d] text-[#161719] text-[13.5px] font-semibold hover:bg-[#e5cba4] active:scale-[0.98] transition-all duration-200 cursor-pointer disabled:opacity-60"
               >
                 {busy
                   ? "Please wait..."
@@ -285,7 +285,7 @@ export function AuthModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-full min-h-[44px] rounded-full text-[13px] font-medium text-[#5c564b] hover:bg-[#efeae0] hover:text-[#201d18] transition-colors cursor-pointer"
+              className="w-full min-h-[44px] rounded-full text-[13px] font-medium text-[#bdb4a4] hover:bg-[#27292f] hover:text-[#f2ece1] transition-colors cursor-pointer"
             >
               Not now
             </button>

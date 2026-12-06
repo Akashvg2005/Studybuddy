@@ -2,9 +2,9 @@ import React from "react";
 import { Trash2 } from "lucide-react";
 
 const BADGE_STYLE = {
-  pdf: "bg-[#f6e3d9] text-[#c4552b]",
-  md: "bg-[#e4efe8] text-[#4f7a62]",
-  txt: "bg-[#f8efd8] text-[#9b741b]",
+  pdf: "bg-[#2e2820] text-[#d6b88d]",
+  md: "bg-[#1c2a23] text-[#6fa388]",
+  txt: "bg-[#2e271b] text-[#d9a84e]",
 };
 
 function formatLastStudied(iso) {
@@ -16,25 +16,25 @@ function formatLastStudied(iso) {
 
 export function FileRow({ doc, scorePct, isHighlighted, onDelete }) {
   const ext = (doc.file_type || "txt").toLowerCase();
-  const badgeClass = BADGE_STYLE[ext] || "bg-[#efeae0] text-[#5c564b]";
+  const badgeClass = BADGE_STYLE[ext] || "bg-[#27292f] text-[#bdb4a4]";
 
-  let scoreBadge = { text: "Unquizzed", cls: "text-[#8d8577] bg-[#efeae0]" };
+  let scoreBadge = { text: "Unquizzed", cls: "text-[#878073] bg-[#111214]" };
   if (typeof scorePct === "number") {
     if (scorePct >= 75) {
-      scoreBadge = { text: `${Math.round(scorePct)}%`, cls: "text-[#4f7a62] bg-[#e4efe8]" };
+      scoreBadge = { text: `${Math.round(scorePct)}%`, cls: "text-[#6fa388] bg-[#1c2a23]" };
     } else if (scorePct >= 45) {
-      scoreBadge = { text: `${Math.round(scorePct)}%`, cls: "text-[#9b741b] bg-[#f8efd8]" };
+      scoreBadge = { text: `${Math.round(scorePct)}%`, cls: "text-[#d9a84e] bg-[#2e271b]" };
     } else {
-      scoreBadge = { text: `${Math.round(scorePct)}%`, cls: "text-[#c4552b] bg-[#f6e3d9]" };
+      scoreBadge = { text: `${Math.round(scorePct)}%`, cls: "text-[#d47459] bg-[#301f1b]" };
     }
   }
 
   return (
     <div
-      className={`rounded-[16px] border px-3.5 py-3 flex items-center justify-between gap-3 transition-colors ${
+      className={`rounded-[16px] border px-3.5 py-3 flex items-center justify-between gap-3 transition-all duration-200 hover:-translate-y-0.5 ${
         isHighlighted
-          ? "border-[#c4552b] bg-[#f6e3d9]/45"
-          : "border-[#e4ddcf] bg-[#fffdf8] hover:border-[#d4cbb9]"
+          ? "border-[#d6b88d] bg-[#2e2820]"
+          : "border-[#2f3137] bg-[#161719]/60 hover:border-[#d6b88d]/60 hover:bg-[#27292f]/60"
       }`}
     >
       <div className="flex items-center gap-3 min-w-0">
@@ -44,10 +44,10 @@ export function FileRow({ doc, scorePct, isHighlighted, onDelete }) {
           {ext}
         </span>
         <div className="min-w-0">
-          <div className="text-[13.5px] font-medium text-[#201d18] truncate">
+          <div className="text-[13.5px] font-medium text-[#f2ece1] truncate">
             {doc.filename}
           </div>
-          <div className="text-[12px] text-[#8d8577]">
+          <div className="text-[12px] text-[#878073]">
             {doc.num_chunks} {doc.num_chunks === 1 ? "chunk" : "chunks"} ·{" "}
             {formatLastStudied(doc.last_studied_at)}
           </div>
@@ -63,7 +63,7 @@ export function FileRow({ doc, scorePct, isHighlighted, onDelete }) {
           onClick={() => onDelete(doc.id)}
           aria-label={`Remove ${doc.filename}`}
           title="Remove document"
-          className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#8d8577] hover:bg-[#f6e3d9] hover:text-[#c4552b] transition-colors cursor-pointer"
+          className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#878073] hover:bg-[#301f1b] hover:text-[#d47459] active:scale-[0.94] transition-all duration-200 cursor-pointer"
         >
           <Trash2 className="w-4 h-4" />
         </button>

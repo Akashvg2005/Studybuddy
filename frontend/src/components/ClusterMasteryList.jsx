@@ -8,14 +8,14 @@ export function ClusterMasteryList({
 }) {
   return (
     <div
-      className="anim-rise bg-[#fffdf8] border border-[#e4ddcf] rounded-[22px] p-5 shadow-warm"
+      className="anim-rise bg-[#1f2024] border border-[#2f3137] rounded-[22px] p-5 shadow-warm"
       style={{ "--stagger": "60ms" }}
     >
       <div className="flex items-center justify-between mb-4">
-        <h2 className="font-heading text-[18px] font-semibold text-[#201d18]">
+        <h2 className="font-heading text-[18px] font-semibold text-[#f2ece1]">
           Weakest first
         </h2>
-        <span className="text-[12px] text-[#8d8577]">
+        <span className="text-[12px] text-[#878073]">
           {clusters.length} {clusters.length === 1 ? "topic" : "topics"}
         </span>
       </div>
@@ -33,10 +33,10 @@ export function ClusterMasteryList({
               type="button"
               onClick={() => onSelectCluster(cluster)}
               style={{ transitionTimingFunction: "cubic-bezier(.2,.7,.2,1)" }}
-              className={`w-full text-left rounded-[16px] border p-3.5 transition-all duration-250 cursor-pointer min-h-[44px] ${
+              className={`card-3d-hover w-full text-left rounded-[16px] border p-3.5 cursor-pointer min-h-[44px] ${
                 isSelected
-                  ? "border-[#c4552b] bg-[#f6e3d9]/45"
-                  : "border-[#e4ddcf] bg-[#fffdf8] hover:border-[#c4552b]/60 hover:bg-[#efeae0]/45"
+                  ? "border-[#d6b88d] bg-[#2e2820]"
+                  : "border-[#2f3137] bg-[#161719]/60 hover:border-[#d6b88d]/60 hover:bg-[#27292f]"
               }`}
             >
               <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -46,17 +46,17 @@ export function ClusterMasteryList({
                     style={{ backgroundColor: color }}
                     aria-hidden="true"
                   />
-                  <span className="text-[13.5px] font-semibold text-[#201d18] truncate">
+                  <span className="text-[13.5px] font-semibold text-[#f2ece1] truncate">
                     {cluster.label}
                   </span>
                 </span>
-                <span className="text-[12.5px] font-semibold text-[#5c564b] shrink-0">
+                <span className="text-[12.5px] font-semibold text-[#bdb4a4] shrink-0">
                   {pct}%
                 </span>
               </div>
 
               {/* Progress bar growing from left */}
-              <div className="h-1.5 w-full rounded-full bg-[#efeae0] overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[#111214] overflow-hidden">
                 <div
                   className="anim-bar-x h-full rounded-full"
                   style={{
@@ -68,7 +68,7 @@ export function ClusterMasteryList({
               </div>
 
               {isLowest && (
-                <div className="mt-2 text-[11.5px] font-medium text-[#c4552b]">
+                <div className="mt-2 text-[11.5px] font-medium text-[#d6b88d]">
                   Start here · lowest mastery
                 </div>
               )}

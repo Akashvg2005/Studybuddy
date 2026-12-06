@@ -40,8 +40,8 @@ export function UploadDropzone({ onFilesSelected, activeUpload }) {
         activeUpload ? "cursor-default" : "cursor-pointer"
       } ${
         dragOver
-          ? "border-[#c4552b] bg-[#f6e3d9]/55"
-          : "border-[#e4ddcf] bg-[#efeae0]/45 hover:border-[#c4552b] hover:bg-[#f6e3d9]/30"
+          ? "border-[#d6b88d] bg-[#2e2820]"
+          : "border-[#2f3137] bg-[#161719]/60 hover:border-[#d6b88d] hover:bg-[#2e2820]/60"
       }`}
     >
       <input
@@ -60,7 +60,7 @@ export function UploadDropzone({ onFilesSelected, activeUpload }) {
 
       {activeUpload ? (
         <div className="space-y-3 py-1">
-          <div className="text-[13.5px] font-semibold text-[#201d18] truncate">
+          <div className="text-[13.5px] font-semibold text-[#f2ece1] truncate">
             {activeUpload.filename}
           </div>
 
@@ -75,16 +75,16 @@ export function UploadDropzone({ onFilesSelected, activeUpload }) {
                   <span
                     className={`px-2.5 py-0.5 rounded-full font-medium capitalize transition-colors ${
                       isCurr
-                        ? "bg-[#c4552b] text-[#fffdf8]"
+                        ? "bg-[#d6b88d] text-[#161719] font-semibold"
                         : isDone
-                          ? "bg-[#e4efe8] text-[#4f7a62]"
-                          : "bg-[#efeae0] text-[#8d8577]"
+                          ? "bg-[#1c2a23] text-[#6fa388]"
+                          : "bg-[#111214] text-[#878073]"
                     }`}
                   >
                     {stage}
                   </span>
                   {i < STAGES.length - 1 && (
-                    <span className="text-[#8d8577]" aria-hidden="true">
+                    <span className="text-[#878073]" aria-hidden="true">
                       →
                     </span>
                   )}
@@ -93,22 +93,22 @@ export function UploadDropzone({ onFilesSelected, activeUpload }) {
             })}
           </div>
 
-          <div className="h-1.5 w-full rounded-full bg-[#efeae0] overflow-hidden">
+          <div className="h-1.5 w-full rounded-full bg-[#111214] overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#c4552b] transition-all duration-300"
+              className="h-full rounded-full bg-[#d6b88d] transition-all duration-300"
               style={{ width: `${activeUpload.progress || 15}%` }}
             />
           </div>
         </div>
       ) : (
         <div className="flex flex-col items-center gap-1.5">
-          <div className="w-10 h-10 rounded-full bg-[#fffdf8] border border-[#e4ddcf] flex items-center justify-center text-[#c4552b]">
+          <div className="w-10 h-10 rounded-full bg-[#1f2024] border border-[#2f3137] flex items-center justify-center text-[#d6b88d]">
             <UploadCloud className="w-5 h-5" />
           </div>
-          <p className="text-[13.5px] font-medium text-[#201d18]">
+          <p className="text-[13.5px] font-medium text-[#f2ece1]">
             Drop PDF, .md, or .txt files here
           </p>
-          <p className="text-[12px] text-[#8d8577]">
+          <p className="text-[12px] text-[#878073]">
             or click to browse · auto-chunked &amp; mapped
           </p>
         </div>

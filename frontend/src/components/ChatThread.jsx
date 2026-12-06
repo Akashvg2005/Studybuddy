@@ -3,7 +3,7 @@ import { AssistantMessage } from "./AssistantMessage";
 import { Composer } from "./Composer";
 import { EmptyState } from "./EmptyState";
 import { MessageBubble } from "./MessageBubble";
-import { Skeleton } from "./Skeleton";
+import { Skeleton, SmoothLoader } from "./Skeleton";
 import { SourceDepthToggle } from "./SourceDepthToggle";
 import { SuggestionCards } from "./SuggestionCards";
 import { MessageCircle } from "lucide-react";
@@ -36,7 +36,10 @@ export function ChatThread({
 
   if (loading) {
     return (
-      <div className="h-full max-w-[780px] mx-auto px-4 py-8">
+      <div className="h-full max-w-[780px] mx-auto px-4 py-8 flex flex-col gap-5">
+        <div className="flex justify-center pt-4">
+          <SmoothLoader size="md" label="Loading tutor session..." />
+        </div>
         <Skeleton count={3} className="h-24" />
       </div>
     );

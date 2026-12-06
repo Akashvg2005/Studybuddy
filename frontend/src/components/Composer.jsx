@@ -50,14 +50,14 @@ export function Composer({
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-[#fffdf8] border border-[#e4ddcf] rounded-[28px] shadow-warm-lg p-2 flex items-end gap-2 focus-within:border-[#c4552b] transition-colors"
+      className="bg-[#1f2024] border border-[#2f3137] rounded-[28px] shadow-warm-lg p-2 flex items-end gap-2 focus-within:border-[#d6b88d] transition-colors"
     >
       <button
         type="button"
         onClick={onAttach}
         aria-label="Attach or upload study notes"
         title="Upload notes"
-        className="min-h-[44px] min-w-[44px] rounded-full bg-[#efeae0] text-[#201d18] hover:bg-[#e4ddcf] flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+        className="min-h-[44px] min-w-[44px] rounded-full bg-[#111214] border border-[#2f3137] text-[#f2ece1] hover:border-[#d6b88d] hover:text-[#d6b88d] active:scale-[0.94] flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer"
       >
         <Plus className="w-4 h-4" />
       </button>
@@ -70,7 +70,7 @@ export function Composer({
         onKeyDown={handleKeyDown}
         placeholder="Ask a question about your notes..."
         aria-label="Ask a question"
-        className="flex-1 min-w-0 max-h-[160px] resize-none bg-transparent py-2.5 px-1 text-[14.5px] text-[#201d18] placeholder-[#8d8577] focus:outline-none leading-relaxed"
+        className="flex-1 min-w-0 max-h-[160px] resize-none bg-transparent py-2.5 px-1 text-[14.5px] text-[#f2ece1] placeholder-[#878073] focus:outline-none leading-relaxed"
       />
 
       <button
@@ -81,10 +81,10 @@ export function Composer({
         style={{ transitionTimingFunction: "cubic-bezier(.2,.7,.2,1)" }}
         className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-all duration-250 shrink-0 ${
           isStreaming
-            ? "bg-[#c4552b] text-[#fffdf8] cursor-pointer"
+            ? "bg-[#d47459] text-[#161719] active:scale-[0.94] cursor-pointer"
             : canSend
-              ? "bg-[#201d18] text-[#fffdf8] hover:bg-[#353028] cursor-pointer"
-              : "bg-[#efeae0] text-[#8d8577] cursor-not-allowed"
+              ? "bg-[#d6b88d] text-[#161719] hover:bg-[#e5cba4] hover:-translate-y-0.5 active:scale-[0.95] cursor-pointer"
+              : "bg-[#111214] text-[#878073] cursor-not-allowed"
         }`}
       >
         {isStreaming ? (

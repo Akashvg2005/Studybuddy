@@ -1,32 +1,34 @@
 /**
- * Central design tokens for StudyBuddy's warm editorial theme.
+ * Central design tokens for StudyBuddy's Charcoal & Sand theme.
  */
 export const THEME = {
   colors: {
-    bg: "#f6f3ec",
-    panel: "#fffdf8",
-    sunken: "#efeae0",
-    border: "#e4ddcf",
-    text: "#201d18",
-    textSecondary: "#5c564b",
-    textMuted: "#8d8577",
-    accent: "#c4552b",
-    accentTint: "#f6e3d9",
-    sage: "#4f7a62",
-    sageTint: "#e4efe8",
-    gold: "#c99a2e",
-    goldTint: "#f8efd8",
-    ink: "#201d18",
+    bg: "#161719",
+    panel: "#1f2024",
+    sunken: "#111214",
+    border: "#2f3137",
+    text: "#f2ece1",
+    textSecondary: "#bdb4a4",
+    textMuted: "#878073",
+    accent: "#d6b88d",
+    accentTint: "#2e2820",
+    sage: "#6fa388",
+    sageTint: "#1c2a23",
+    gold: "#d9a84e",
+    goldTint: "#2e271b",
+    coral: "#d47459",
+    coralTint: "#301f1b",
+    ink: "#f2ece1",
   },
   clusterPalette: [
-    "#4f7a62", // sage
-    "#c4552b", // terracotta
-    "#c99a2e", // gold
-    "#5b6fb0", // slate indigo
-    "#a0527a", // plum rose
-    "#7c6548", // warm umber
-    "#3d7480", // deep teal
-    "#b8674b", // sienna
+    "#d6b88d", // warm sand
+    "#6fa388", // sage
+    "#d47459", // desert terracotta
+    "#7b8ec8", // slate blue
+    "#c2879e", // dusty rose
+    "#d9a84e", // ochre gold
+    "#6aa8b3", // mineral teal
+    "#a89882", // limestone
   ],
   fonts: {
     ui: '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
@@ -39,8 +41,8 @@ export const THEME = {
     pill: "999px",
   },
   shadows: {
-    soft: "0 10px 30px -10px rgba(32, 29, 24, 0.08), 0 2px 6px rgba(32, 29, 24, 0.04)",
-    elevated: "0 20px 44px -14px rgba(32, 29, 24, 0.14), 0 4px 12px rgba(32, 29, 24, 0.06)",
+    soft: "0 12px 34px -10px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35)",
+    elevated: "0 24px 56px -14px rgba(0, 0, 0, 0.72), 0 6px 18px rgba(0, 0, 0, 0.45)",
   },
   motion: {
     easing: "cubic-bezier(.2,.7,.2,1)",

@@ -11,7 +11,7 @@ export function CitationChip({ number, citation, onOpenSource }) {
           : `Source ${number}`
       }
       aria-label={`Open source ${number} in Library`}
-      className="inline-flex items-center justify-center w-[22px] h-[22px] mx-0.5 align-baseline rounded-full bg-[#f6e3d9] text-[#c4552b] text-[11px] font-semibold hover:bg-[#c4552b] hover:text-[#fffdf8] transition-colors cursor-pointer"
+      className="inline-flex items-center justify-center w-[22px] h-[22px] mx-0.5 align-baseline rounded-full bg-[#2e2820] border border-[#d6b88d]/30 text-[#d6b88d] text-[11px] font-semibold hover:bg-[#d6b88d] hover:text-[#161719] active:scale-[0.92] transition-all duration-200 cursor-pointer"
     >
       {number}
     </button>

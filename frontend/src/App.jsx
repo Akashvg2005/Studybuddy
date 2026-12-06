@@ -713,13 +713,13 @@ export default function App() {
             <div className="grid grid-cols-1 min-[820px]:grid-cols-[1.15fr_1fr] gap-5 items-start">
               <div
                 style={{ "--stagger": "120ms" }}
-                className="anim-rise bg-[#fffdf8] border border-[#e4ddcf] rounded-[22px] p-5 shadow-warm space-y-4"
+                className="anim-rise bg-[#1f2024] border border-[#2f3137] rounded-[22px] p-5 shadow-warm space-y-4"
               >
                 <div className="flex items-center justify-between">
-                  <h2 className="font-heading text-[18px] font-semibold text-[#201d18]">
+                  <h2 className="font-heading text-[18px] font-semibold text-[#f2ece1]">
                     Your notes
                   </h2>
-                  <span className="text-[12px] text-[#8d8577]">
+                  <span className="text-[12px] text-[#878073]">
                     {(dashboard.documents || []).length} files
                   </span>
                 </div>
@@ -730,7 +730,7 @@ export default function App() {
                 />
 
                 {(dashboard.documents || []).length === 0 ? (
-                  <p className="text-[13px] text-[#8d8577] text-center py-3">
+                  <p className="text-[13px] text-[#878073] text-center py-3">
                     Upload your first PDF, Markdown, or text file above to get started.
                   </p>
                 ) : (
