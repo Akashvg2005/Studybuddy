@@ -1,8 +1,9 @@
 import React from "react";
-import { BookOpen, CheckSquare, Compass, MessageCircle, User } from "lucide-react";
+import { BookMarked, BookOpen, CheckSquare, Layers, MessageCircle, User } from "lucide-react";
 
 export const TABS = [
-  { id: "map", label: "Map", icon: Compass },
+  { id: "guide", label: "Guide", icon: BookMarked },
+  { id: "cards", label: "Cards", icon: Layers },
   { id: "ask", label: "Ask", icon: MessageCircle },
   { id: "quiz", label: "Quiz", icon: CheckSquare },
   { id: "library", label: "Library", icon: BookOpen },

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 
-const TAB_ORDER = { map: 0, ask: 1, quiz: 2, library: 3 };
+const TAB_ORDER = { guide: 0, cards: 1, ask: 2, quiz: 3, library: 4 };
 
 /**
  * Slides incoming and outgoing views 40px in the direction of tab travel

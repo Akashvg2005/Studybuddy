@@ -23,6 +23,12 @@ from app.auth import (
 )
 from app.cluster import cluster_and_project
 from app.firestore_store import FirestoreStudyStore
+from app.flashcards import (
+    RATING_SCORE_PCT,
+    attach_card_schedule_meta,
+    compute_sm2,
+    select_study_session,
+)
 from app.ingest import SUPPORTED_EXTENSIONS, Embedder, get_embedder, ingest_document
 from app.llm import LLMClient, get_llm_client
 from app.quiz import check_quiz_question, create_quiz, submit_quiz
@@ -56,6 +62,36 @@ class QuizCheckRequest(BaseModel):
     quiz_id: str = Field(..., min_length=1)
     question_id: str = Field(..., min_length=1)
     answer: str = Field(default="")
+
+
+class FlashcardDraftRequest(BaseModel):
+    doc_id: str = Field(..., min_length=1)
+    max_cards: int = Field(default=8, ge=1, le=20)
+
+
+class FlashcardItemInput(BaseModel):
+    question: str = Field(..., min_length=1, max_length=1000)
+    answer: str = Field(..., min_length=1, max_length=2000)
+    doc_id: str = Field(default="")
+    chunk_id: str = Field(default="")
+    cluster_id: int = Field(default=0)
+    cluster_label: str = Field(default="Study Notes")
+    source_file: str = Field(default="")
+    page: int = Field(default=1, ge=1)
+    source_passage: str = Field(default="")
+
+
+class FlashcardBatchRequest(BaseModel):
+    cards: list[FlashcardItemInput] = Field(..., min_length=1, max_length=50)
+
+
+class FlashcardUpdateRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=1000)
+    answer: str = Field(..., min_length=1, max_length=2000)
+
+
+class FlashcardReviewRequest(BaseModel):
+    rating: int = Field(..., ge=1, le=4)
 
 
 def _sanitize_filename(filename: str) -> str:
@@ -452,6 +488,201 @@ def create_app(
     @application.get("/api/dashboard")
     def dashboard(user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
         return active_store.get_dashboard_data(user_id=user.uid, id_token=user.id_token)
+
+    @application.get("/api/documents/{doc_id}/illustrations")
+    def get_document_illustrations_route(
+        doc_id: str,
+        refresh: bool = False,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        docs = active_store.list_documents(user_id=user.uid, id_token=user.id_token)
+        doc_meta = next((d for d in docs if d["id"] == doc_id), None)
+        if not doc_meta:
+            raise HTTPException(status_code=404, detail="Document not found.")
+
+        if not refresh:
+            cached = active_store.get_document_illustrations(
+                doc_id, user_id=user.uid, id_token=user.id_token
+            )
+            if cached:
+                return {"document": doc_meta, **cached}
+
+        chunks = active_store.get_document_chunks(
+            doc_id, user_id=user.uid, id_token=user.id_token
+        )
+        if not chunks:
+            return {"document": doc_meta, "outline": [], "diagrams": []}
+
+        generated = application.state.llm.generate_document_illustrations(
+            doc_meta["filename"], chunks
+        )
+        active_store.save_document_illustrations(
+            doc_id, generated, user_id=user.uid, id_token=user.id_token
+        )
+        return {"document": doc_meta, **generated}
+
+    @application.post("/api/flashcards/draft")
+    def draft_flashcards_route(
+        payload: FlashcardDraftRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        docs = active_store.list_documents(user_id=user.uid, id_token=user.id_token)
+        doc_meta = next((d for d in docs if d["id"] == payload.doc_id), None)
+        if not doc_meta:
+            raise HTTPException(status_code=404, detail="Document not found.")
+
+        chunks = active_store.get_document_chunks(
+            payload.doc_id, user_id=user.uid, id_token=user.id_token
+        )
+        if not chunks:
+            raise HTTPException(status_code=400, detail="Document has no indexed chunks.")
+
+        drafts = application.state.llm.generate_flashcards(
+            doc_meta["filename"], chunks, max_cards=payload.max_cards
+        )
+        return {"document": doc_meta, "drafts": drafts}
+
+    @application.post("/api/flashcards/batch")
+    def save_flashcards_batch_route(
+        payload: FlashcardBatchRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        saved = active_store.save_flashcards(
+            [c.model_dump() for c in payload.cards],
+            user_id=user.uid,
+            id_token=user.id_token,
+        )
+        enriched = [attach_card_schedule_meta(c) for c in saved]
+        return {"saved": len(enriched), "cards": enriched}
+
+    @application.get("/api/flashcards")
+    def list_flashcards_route(
+        cluster_id: int | None = None,
+        doc_id: str | None = None,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        all_cards = active_store.list_flashcards(
+            user_id=user.uid, id_token=user.id_token
+        )
+        enriched_all = [attach_card_schedule_meta(c) for c in all_cards]
+
+        by_topic: dict[int, dict[str, Any]] = {}
+        for c in enriched_all:
+            cid = int(c.get("cluster_id") or 0)
+            entry = by_topic.setdefault(
+                cid,
+                {
+                    "cluster_id": cid,
+                    "cluster_label": c.get("cluster_label") or "Study Notes",
+                    "due_count": 0,
+                    "new_count": 0,
+                    "total_count": 0,
+                },
+            )
+            entry["total_count"] += 1
+            if c["is_due"]:
+                entry["due_count"] += 1
+            if c["is_new"]:
+                entry["new_count"] += 1
+
+        topics = sorted(
+            by_topic.values(),
+            key=lambda t: (-t["due_count"], -t["new_count"], t["cluster_id"]),
+        )
+        filtered = [
+            c
+            for c in enriched_all
+            if (cluster_id is None or int(c.get("cluster_id", -1)) == int(cluster_id))
+            and (not doc_id or c.get("doc_id") == doc_id)
+        ]
+        return {
+            "cards": filtered,
+            "topics": topics,
+            "total_due": sum(t["due_count"] for t in topics),
+            "total_new": sum(t["new_count"] for t in topics),
+            "total_cards": len(enriched_all),
+        }
+
+    @application.get("/api/flashcards/session")
+    def get_flashcards_session_route(
+        cluster_id: int | None = None,
+        max_cards: int = 12,
+        new_limit: int = 4,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        all_cards = active_store.list_flashcards(
+            user_id=user.uid, id_token=user.id_token
+        )
+        return select_study_session(
+            all_cards,
+            cluster_id=cluster_id,
+            max_cards=max(1, min(30, max_cards)),
+            new_limit=max(0, min(12, new_limit)),
+        )
+
+    @application.post("/api/flashcards/{card_id}/review")
+    def review_flashcard_route(
+        card_id: str,
+        payload: FlashcardReviewRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        existing = active_store.get_flashcard(
+            card_id, user_id=user.uid, id_token=user.id_token
+        )
+        if not existing:
+            raise HTTPException(status_code=404, detail="Flashcard not found.")
+
+        schedule = compute_sm2(existing, payload.rating)
+        score_pct = RATING_SCORE_PCT[payload.rating]
+        updated = active_store.record_flashcard_review(
+            card_id=card_id,
+            rating=payload.rating,
+            schedule=schedule,
+            score_pct=score_pct,
+            user_id=user.uid,
+            id_token=user.id_token,
+        )
+        enriched = attach_card_schedule_meta(updated or {**existing, **schedule})
+        should_explain = payload.rating <= 2
+        snippet = (enriched.get("source_passage") or enriched.get("answer") or "")[:180]
+        explain_prompt = (
+            f"I missed this flashcard ({enriched.get('cluster_label', 'Notes')}): "
+            f"\"{enriched['question']}\". Explain the answer clearly using my source notes: \"{snippet}\""
+        )
+        return {
+            "card": enriched,
+            "should_explain": should_explain,
+            "explain_prompt": explain_prompt if should_explain else "",
+        }
+
+    @application.put("/api/flashcards/{card_id}")
+    def update_flashcard_route(
+        card_id: str,
+        payload: FlashcardUpdateRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        updated = active_store.update_flashcard(
+            card_id,
+            question=payload.question,
+            answer=payload.answer,
+            user_id=user.uid,
+            id_token=user.id_token,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Flashcard not found.")
+        return {"card": attach_card_schedule_meta(updated)}
+
+    @application.delete("/api/flashcards/{card_id}")
+    def delete_flashcard_route(
+        card_id: str,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        deleted = active_store.delete_flashcard(
+            card_id, user_id=user.uid, id_token=user.id_token
+        )
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Flashcard not found.")
+        return {"deleted": True}
 
     @application.get("/favicon.ico", include_in_schema=False)
     def favicon() -> Response:

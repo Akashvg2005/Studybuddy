@@ -140,6 +140,47 @@ class StudyStore:
                     results_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS flashcards (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL DEFAULT 'local',
+                    doc_id TEXT NOT NULL DEFAULT '',
+                    chunk_id TEXT NOT NULL DEFAULT '',
+                    cluster_id INTEGER NOT NULL DEFAULT 0,
+                    cluster_label TEXT NOT NULL DEFAULT 'Study Notes',
+                    source_file TEXT NOT NULL DEFAULT '',
+                    page INTEGER NOT NULL DEFAULT 1,
+                    question TEXT NOT NULL,
+                    answer TEXT NOT NULL,
+                    source_passage TEXT NOT NULL DEFAULT '',
+                    ease_factor REAL NOT NULL DEFAULT 2.5,
+                    interval_days REAL NOT NULL DEFAULT 0.0,
+                    repetitions INTEGER NOT NULL DEFAULT 0,
+                    lapses INTEGER NOT NULL DEFAULT 0,
+                    last_rating INTEGER,
+                    last_reviewed_at TEXT,
+                    next_review_at TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS flashcard_reviews (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL DEFAULT 'local',
+                    card_id TEXT NOT NULL,
+                    cluster_id INTEGER NOT NULL DEFAULT 0,
+                    cluster_label TEXT NOT NULL DEFAULT 'Study Notes',
+                    rating INTEGER NOT NULL,
+                    percentage REAL NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS document_illustrations (
+                    user_id TEXT NOT NULL DEFAULT 'local',
+                    doc_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, doc_id)
+                );
                 """
             )
 
@@ -276,6 +317,14 @@ class StudyStore:
             file_path = Path(row["file_path"])
             conn.execute(
                 "DELETE FROM note_chunks WHERE chunk_id IN (SELECT chunk_id FROM chunk_coords WHERE doc_id = ? AND user_id = ?)",
+                (doc_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM flashcards WHERE doc_id = ? AND user_id = ?",
+                (doc_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM document_illustrations WHERE doc_id = ? AND user_id = ?",
                 (doc_id, user_id),
             )
             conn.execute(
@@ -871,13 +920,36 @@ class StudyStore:
                 "SELECT COUNT(*) FROM notes WHERE user_id = ?",
                 (user_id,),
             ).fetchone()[0]
+            review_rows = conn.execute(
+                """
+                SELECT id, card_id, cluster_id, cluster_label, rating, percentage, created_at
+                FROM flashcard_reviews
+                WHERE user_id = ?
+                ORDER BY created_at ASC
+                """,
+                (user_id,),
+            ).fetchall()
 
+        flashcards = self.list_flashcards(user_id=user_id)
         clusters = self.list_clusters_for_quiz(user_id=user_id)
         attempts = [dict(r) for r in attempt_rows]
+        fc_reviews = [dict(r) for r in review_rows]
         total_chunks = sum(d["num_chunks"] for d in documents)
+
+        combined_scores = [a["percentage"] for a in attempts] + [r["percentage"] for r in fc_reviews]
         avg_score = (
+            round(sum(combined_scores) / len(combined_scores), 1)
+            if combined_scores
+            else None
+        )
+        avg_quiz = (
             round(sum(a["percentage"] for a in attempts) / len(attempts), 1)
             if attempts
+            else None
+        )
+        avg_fc = (
+            round(sum(r["percentage"] for r in fc_reviews) / len(fc_reviews), 1)
+            if fc_reviews
             else None
         )
 
@@ -887,9 +959,274 @@ class StudyStore:
                 "total_chunks": total_chunks,
                 "total_notes": notes_count,
                 "total_quizzes": len(attempts),
-                "average_quiz_score": avg_score,
+                "average_quiz_score": avg_score if avg_score is not None else avg_quiz,
+                "flashcard_total": len(flashcards),
+                "flashcard_reviews": len(fc_reviews),
+                "average_flashcard_score": avg_fc,
             },
             "documents": documents,
             "quiz_history": attempts,
+            "flashcard_reviews": fc_reviews,
             "clusters": clusters,
         }
+
+    # --- Document chunks, Illustrations & Flashcards ---
+
+    def get_document_chunks(
+        self,
+        doc_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> list[dict[str, Any]]:
+        """Return ordered chunks with cluster metadata for a single document."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT cc.chunk_id, cc.doc_id, cc.source_file, cc.page, cc.chunk_index,
+                       cc.cluster_id, cc.text, COALESCE(cl.label, 'Study Notes') AS cluster_label
+                FROM chunk_coords cc
+                LEFT JOIN clusters cl
+                  ON cc.cluster_id = cl.id AND cc.user_id = cl.user_id
+                WHERE cc.doc_id = ? AND cc.user_id = ?
+                ORDER BY cc.chunk_index ASC
+                """,
+                (doc_id, user_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_document_illustrations(
+        self,
+        doc_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM document_illustrations WHERE doc_id = ? AND user_id = ?",
+                (doc_id, user_id),
+            ).fetchone()
+        if not row:
+            return None
+        return json.loads(row["payload_json"])
+
+    def save_document_illustrations(
+        self,
+        doc_id: str,
+        payload: dict[str, Any],
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO document_illustrations (user_id, doc_id, payload_json, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, doc_id) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    created_at = excluded.created_at
+                """,
+                (user_id, doc_id, json.dumps(payload), now),
+            )
+        return payload
+
+    def save_flashcards(
+        self,
+        cards: list[dict[str, Any]],
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> list[dict[str, Any]]:
+        """Persist a batch of reviewed/edited flashcards into the user's deck."""
+        now = utc_now_iso()
+        saved: list[dict[str, Any]] = []
+        with self._connect() as conn:
+            for raw in cards:
+                q = str(raw.get("question", "")).strip()
+                a = str(raw.get("answer", "")).strip()
+                if not q or not a:
+                    continue
+                cid = str(raw.get("id") or uuid.uuid4())
+                if cid.startswith("draft-"):
+                    cid = str(uuid.uuid4())
+                record = {
+                    "id": cid,
+                    "user_id": user_id,
+                    "doc_id": str(raw.get("doc_id") or ""),
+                    "chunk_id": str(raw.get("chunk_id") or ""),
+                    "cluster_id": int(raw.get("cluster_id") or 0),
+                    "cluster_label": str(raw.get("cluster_label") or "Study Notes"),
+                    "source_file": str(raw.get("source_file") or ""),
+                    "page": int(raw.get("page") or 1),
+                    "question": q,
+                    "answer": a,
+                    "source_passage": str(raw.get("source_passage") or ""),
+                    "ease_factor": float(raw.get("ease_factor") or 2.5),
+                    "interval_days": float(raw.get("interval_days") or 0.0),
+                    "repetitions": int(raw.get("repetitions") or 0),
+                    "lapses": int(raw.get("lapses") or 0),
+                    "last_rating": raw.get("last_rating"),
+                    "last_reviewed_at": raw.get("last_reviewed_at"),
+                    "next_review_at": raw.get("next_review_at"),
+                    "created_at": str(raw.get("created_at") or now),
+                }
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO flashcards (
+                        id, user_id, doc_id, chunk_id, cluster_id, cluster_label,
+                        source_file, page, question, answer, source_passage,
+                        ease_factor, interval_days, repetitions, lapses,
+                        last_rating, last_reviewed_at, next_review_at, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record["id"],
+                        user_id,
+                        record["doc_id"],
+                        record["chunk_id"],
+                        record["cluster_id"],
+                        record["cluster_label"],
+                        record["source_file"],
+                        record["page"],
+                        record["question"],
+                        record["answer"],
+                        record["source_passage"],
+                        record["ease_factor"],
+                        record["interval_days"],
+                        record["repetitions"],
+                        record["lapses"],
+                        record["last_rating"],
+                        record["last_reviewed_at"],
+                        record["next_review_at"],
+                        record["created_at"],
+                    ),
+                )
+                saved.append(record)
+        return saved
+
+    def list_flashcards(
+        self,
+        cluster_id: int | None = None,
+        doc_id: str | None = None,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM flashcards WHERE user_id = ?"
+        params: list[Any] = [user_id]
+        if cluster_id is not None:
+            query += " AND cluster_id = ?"
+            params.append(int(cluster_id))
+        if doc_id:
+            query += " AND doc_id = ?"
+            params.append(doc_id)
+        query += " ORDER BY created_at DESC"
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_flashcard(
+        self,
+        card_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM flashcards WHERE id = ? AND user_id = ?",
+                (card_id, user_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def update_flashcard(
+        self,
+        card_id: str,
+        question: str,
+        answer: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE flashcards SET question = ?, answer = ? WHERE id = ? AND user_id = ?",
+                (question.strip(), answer.strip(), card_id, user_id),
+            )
+            if cur.rowcount == 0:
+                return None
+        return self.get_flashcard(card_id, user_id=user_id)
+
+    def delete_flashcard(
+        self,
+        card_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM flashcards WHERE id = ? AND user_id = ?",
+                (card_id, user_id),
+            )
+        return cur.rowcount > 0
+
+    def record_flashcard_review(
+        self,
+        card_id: str,
+        rating: int,
+        schedule: dict[str, Any],
+        score_pct: float,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        card = self.get_flashcard(card_id, user_id=user_id)
+        if not card:
+            return None
+        review_id = str(uuid.uuid4())
+        now = schedule.get("last_reviewed_at") or utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE flashcards
+                SET ease_factor = ?, interval_days = ?, repetitions = ?, lapses = ?,
+                    last_rating = ?, last_reviewed_at = ?, next_review_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (
+                    schedule["ease_factor"],
+                    schedule["interval_days"],
+                    schedule["repetitions"],
+                    schedule["lapses"],
+                    rating,
+                    now,
+                    schedule["next_review_at"],
+                    card_id,
+                    user_id,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO flashcard_reviews (
+                    id, user_id, card_id, cluster_id, cluster_label, rating, percentage, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    review_id,
+                    user_id,
+                    card_id,
+                    int(card.get("cluster_id") or 0),
+                    card.get("cluster_label") or "Study Notes",
+                    rating,
+                    float(score_pct),
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE clusters
+                SET review_count = review_count + 1, last_reviewed_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (now, int(card.get("cluster_id") or 0), user_id),
+            )
+        if card.get("doc_id"):
+            self.touch_documents_studied([card["doc_id"]], user_id=user_id)
+        return self.get_flashcard(card_id, user_id=user_id)

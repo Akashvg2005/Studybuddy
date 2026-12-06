@@ -49,6 +49,23 @@ class LLMClient(ABC):
     ) -> list[dict[str, Any]]:
         """Generate ``num_questions`` study questions from cluster ``passages``."""
 
+    def generate_flashcards(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+        max_cards: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Generate source-grounded Q&A flashcard drafts from document chunks."""
+        return FallbackLLMClient().generate_flashcards(doc_filename, passages, max_cards)
+
+    def generate_document_illustrations(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Generate a collapsible outline with highlights and diagrams from text."""
+        return FallbackLLMClient().generate_document_illustrations(doc_filename, passages)
+
 
 def _build_qa_prompts(question: str, contexts: list[dict[str, Any]]) -> tuple[str, str]:
     """Build grounded RAG prompts when contexts exist, or general study-tutor prompts."""
@@ -200,6 +217,47 @@ class AnthropicLLMClient(LLMClient):
         ).strip()
         return _normalize_quiz_response(raw, cluster_label, passages, sampled, num_questions)
 
+    def generate_flashcards(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+        max_cards: int = 8,
+    ) -> list[dict[str, Any]]:
+        if not passages:
+            return []
+        system_prompt, user_prompt, sampled = _build_flashcards_prompts(
+            doc_filename, passages, max_cards
+        )
+        response = self._client.messages.create(
+            model=self.model,
+            max_tokens=1600,
+            system=system_prompt,
+            messages=[{"role": "user", "content": user_prompt}],
+        )
+        raw = "\n".join(
+            block.text for block in response.content if getattr(block, "type", "") == "text"
+        ).strip()
+        return _normalize_flashcards_response(raw, doc_filename, passages, sampled, max_cards)
+
+    def generate_document_illustrations(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if not passages:
+            return {"outline": [], "diagrams": []}
+        system_prompt, user_prompt, sampled = _build_illustrations_prompts(doc_filename, passages)
+        response = self._client.messages.create(
+            model=self.model,
+            max_tokens=2000,
+            system=system_prompt,
+            messages=[{"role": "user", "content": user_prompt}],
+        )
+        raw = "\n".join(
+            block.text for block in response.content if getattr(block, "type", "") == "text"
+        ).strip()
+        return _normalize_illustrations_response(raw, doc_filename, passages, sampled)
+
 
 class GeminiLLMClient(LLMClient):
     """Google Gemini implementation configured via ``GEMINI_API_KEY``."""
@@ -256,6 +314,55 @@ class GeminiLLMClient(LLMClient):
         )
         raw = (response.text or "").strip()
         return _normalize_quiz_response(raw, cluster_label, passages, sampled, num_questions)
+
+    def generate_flashcards(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+        max_cards: int = 8,
+    ) -> list[dict[str, Any]]:
+        if not passages:
+            return []
+        from google.genai import types
+
+        system_prompt, user_prompt, sampled = _build_flashcards_prompts(
+            doc_filename, passages, max_cards
+        )
+        response = self._client.models.generate_content(
+            model=self.model,
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                temperature=0.3,
+                max_output_tokens=1600,
+                response_mime_type="application/json",
+            ),
+        )
+        raw = (response.text or "").strip()
+        return _normalize_flashcards_response(raw, doc_filename, passages, sampled, max_cards)
+
+    def generate_document_illustrations(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if not passages:
+            return {"outline": [], "diagrams": []}
+        from google.genai import types
+
+        system_prompt, user_prompt, sampled = _build_illustrations_prompts(doc_filename, passages)
+        response = self._client.models.generate_content(
+            model=self.model,
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                temperature=0.25,
+                max_output_tokens=2200,
+                response_mime_type="application/json",
+            ),
+        )
+        raw = (response.text or "").strip()
+        return _normalize_illustrations_response(raw, doc_filename, passages, sampled)
 
 
 class FallbackLLMClient(LLMClient):
@@ -384,6 +491,377 @@ class FallbackLLMClient(LLMClient):
             )
 
         return questions
+
+    def generate_flashcards(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+        max_cards: int = 8,
+    ) -> list[dict[str, Any]]:
+        if not passages:
+            return []
+
+        drafts: list[dict[str, Any]] = []
+        for idx, p in enumerate(passages[:max_cards]):
+            text = " ".join(str(p.get("text", "")).split()).strip()
+            if not text:
+                continue
+            sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if len(s.strip()) >= 20]
+            first_sent = sents[0] if sents else text[:220]
+            words = [
+                w
+                for w in re.findall(r"\b[A-Za-z][A-Za-z0-9_-]{3,}\b", first_sent)
+                if w.lower() not in _STOPWORDS
+            ]
+            focus = max(words, key=len) if words else (p.get("cluster_label") or f"Section {idx + 1}")
+            drafts.append(
+                {
+                    "id": f"draft-{idx + 1}",
+                    "question": f"What does {doc_filename} explain about {focus}?",
+                    "answer": first_sent,
+                    "chunk_id": str(p.get("chunk_id", "")),
+                    "doc_id": str(p.get("doc_id", "")),
+                    "source_file": doc_filename,
+                    "page": int(p.get("page", 1)),
+                    "cluster_id": int(p.get("cluster_id", 0)),
+                    "cluster_label": str(p.get("cluster_label") or "Study Notes"),
+                    "source_passage": text[:360],
+                }
+            )
+        return drafts
+
+    def generate_document_illustrations(
+        self,
+        doc_filename: str,
+        passages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if not passages:
+            return {"outline": [], "diagrams": []}
+
+        outline: list[dict[str, Any]] = []
+        all_steps: list[dict[str, Any]] = []
+        comparison_rows: list[list[str]] = []
+
+        for idx, p in enumerate(passages[:12]):
+            raw_text = str(p.get("text", "")).strip()
+            if not raw_text:
+                continue
+            lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+            heading = None
+            for ln in lines[:3]:
+                if ln.startswith("#"):
+                    heading = ln.lstrip("#").strip()
+                    break
+            if not heading:
+                page_label = f"Page {p.get('page', 1)}"
+                heading = f"Section {idx + 1} · {p.get('cluster_label') or page_label}"
+
+            words = re.findall(r"\b[A-Za-z][A-Za-z0-9_-]{3,}\b", raw_text)
+            counts = Counter(w for w in words if w.lower() not in _STOPWORDS)
+            key_terms = [w for w, _ in counts.most_common(4)]
+
+            sents = [
+                " ".join(s.split()).strip()
+                for s in re.split(r"(?<=[.!?])\s+|\n+", raw_text)
+                if len(" ".join(s.split()).strip()) >= 28
+            ]
+            highlights = []
+            for s in sents[:2]:
+                highlights.append(
+                    {
+                        "sentence": s,
+                        "reason": f"Core concept from {heading} (p.{p.get('page', 1)}).",
+                        "tone": "sand" if len(highlights) == 0 else "sage",
+                    }
+                )
+
+            outline.append(
+                {
+                    "id": f"sec-{idx + 1}",
+                    "title": heading[:80],
+                    "chunk_id": str(p.get("chunk_id", "")),
+                    "page": int(p.get("page", 1)),
+                    "cluster_id": int(p.get("cluster_id", 0)),
+                    "cluster_label": str(p.get("cluster_label") or "Notes"),
+                    "key_terms": key_terms,
+                    "summary": sents[0] if sents else raw_text[:180],
+                    "passage_text": raw_text,
+                    "highlights": highlights,
+                }
+            )
+
+            if len(all_steps) < 5:
+                all_steps.append(
+                    {
+                        "id": f"step-{idx + 1}",
+                        "label": heading[:42],
+                        "detail": (sents[0][:140] if sents else raw_text[:140]),
+                        "chunk_id": str(p.get("chunk_id", "")),
+                        "page": int(p.get("page", 1)),
+                    }
+                )
+
+            for s in sents:
+                if any(k in s.lower() for k in ("whereas", "unlike", "compared to", "versus", "vs.", "difference")):
+                    comparison_rows.append([heading[:32], key_terms[0] if key_terms else "Concept", s[:160]])
+
+        diagrams: list[dict[str, Any]] = []
+        if len(all_steps) >= 2:
+            diagrams.append(
+                {
+                    "id": "diag-flow-1",
+                    "type": "flowchart",
+                    "title": f"Concept Flow in {doc_filename}",
+                    "subtitle": "Step-by-step progression across sections of your notes",
+                    "steps": all_steps,
+                }
+            )
+        if comparison_rows:
+            diagrams.append(
+                {
+                    "id": "diag-table-1",
+                    "type": "comparison",
+                    "title": f"Key Comparisons in {doc_filename}",
+                    "subtitle": "Contrasts and distinctions highlighted in the text",
+                    "columns": ["Section", "Focus", "Comparison / Distinction"],
+                    "rows": comparison_rows[:6],
+                }
+            )
+        elif len(outline) >= 2:
+            diagrams.append(
+                {
+                    "id": "diag-table-1",
+                    "type": "comparison",
+                    "title": f"Section Overview: {doc_filename}",
+                    "subtitle": "Side-by-side key terms and takeaways",
+                    "columns": ["Section", "Key Terms", "Main Takeaway"],
+                    "rows": [
+                        [s["title"][:34], ", ".join(s["key_terms"][:3]) or "—", s["summary"][:140]]
+                        for s in outline[:5]
+                    ],
+                }
+            )
+
+        return {"outline": outline, "diagrams": diagrams}
+
+
+def _build_flashcards_prompts(
+    doc_filename: str,
+    passages: list[dict[str, Any]],
+    max_cards: int,
+) -> tuple[str, str, list[dict[str, Any]]]:
+    sampled = passages[:max_cards]
+    context_block = "\n\n".join(
+        f"[Chunk {p.get('chunk_id', i)}] (p.{p.get('page', 1)}, topic: {p.get('cluster_label', 'Notes')}): "
+        f"{str(p.get('text', '')).strip()}"
+        for i, p in enumerate(sampled, start=1)
+    )
+    system_prompt = (
+        "You are an expert study flashcard writer. Create concise active-recall Q&A pairs "
+        "grounded strictly in the provided passages. Return ONLY a valid JSON array."
+    )
+    user_prompt = (
+        f"Document: {doc_filename}\n"
+        f"Generate up to {max_cards} high-yield flashcards as a JSON array.\n"
+        "Each object must include:\n"
+        '- "question": crisp active-recall question\n'
+        '- "answer": concise, accurate answer (1-3 sentences)\n'
+        '- "source_chunk_id": matching chunk_id from the passage\n'
+        '- "source_passage": exact short quote or excerpt from that passage\n\n'
+        f"Passages:\n{context_block}"
+    )
+    return system_prompt, user_prompt, sampled
+
+
+def _normalize_flashcards_response(
+    raw: str,
+    doc_filename: str,
+    passages: list[dict[str, Any]],
+    sampled: list[dict[str, Any]],
+    max_cards: int,
+) -> list[dict[str, Any]]:
+    parsed = _extract_json_array(raw)
+    if not parsed:
+        return FallbackLLMClient().generate_flashcards(doc_filename, passages, max_cards)
+
+    by_chunk = {str(p.get("chunk_id", "")): p for p in passages}
+    cards: list[dict[str, Any]] = []
+    for idx, item in enumerate(parsed[:max_cards], start=1):
+        q = str(item.get("question", "")).strip()
+        a = str(item.get("answer", "")).strip()
+        if not q or not a:
+            continue
+        cid = str(item.get("source_chunk_id") or "")
+        src = by_chunk.get(cid) or sampled[(idx - 1) % len(sampled)]
+        cards.append(
+            {
+                "id": f"draft-{idx}",
+                "question": q,
+                "answer": a,
+                "chunk_id": str(src.get("chunk_id", "")),
+                "doc_id": str(src.get("doc_id", "")),
+                "source_file": doc_filename,
+                "page": int(src.get("page", 1)),
+                "cluster_id": int(src.get("cluster_id", 0)),
+                "cluster_label": str(src.get("cluster_label") or "Study Notes"),
+                "source_passage": str(
+                    item.get("source_passage") or str(src.get("text", ""))[:360]
+                ).strip(),
+            }
+        )
+    return cards or FallbackLLMClient().generate_flashcards(doc_filename, passages, max_cards)
+
+
+def _build_illustrations_prompts(
+    doc_filename: str,
+    passages: list[dict[str, Any]],
+) -> tuple[str, str, list[dict[str, Any]]]:
+    sampled = passages[:10]
+    context_block = "\n\n".join(
+        f"[Chunk {p.get('chunk_id', i)}] (p.{p.get('page', 1)}): {str(p.get('text', '')).strip()}"
+        for i, p in enumerate(sampled, start=1)
+    )
+    system_prompt = (
+        "You turn study documents into structured visual study guides. "
+        "Return ONLY valid JSON with two keys: \"outline\" and \"diagrams\"."
+    )
+    user_prompt = (
+        f"Document: {doc_filename}\n"
+        "Create JSON with:\n"
+        '1) "outline": array of section objects, each with:\n'
+        '   - "title": short section heading\n'
+        '   - "chunk_id": matching chunk_id\n'
+        '   - "key_terms": array of 2-4 key terms\n'
+        '   - "summary": 1 sentence takeaway\n'
+        '   - "highlights": array of 1-2 objects { "sentence": verbatim sentence from that chunk, "reason": why it matters }\n'
+        '2) "diagrams": array of 1-3 visual diagrams extracted from the text:\n'
+        '   - Process flowchart: { "type": "flowchart", "title": "...", "subtitle": "...", "steps": [ { "label": "...", "detail": "...", "chunk_id": "..." } ] }\n'
+        '   - Comparison table: { "type": "comparison", "title": "...", "subtitle": "...", "columns": ["..."], "rows": [["..."]] }\n\n'
+        f"Passages:\n{context_block}"
+    )
+    return system_prompt, user_prompt, sampled
+
+
+def _extract_json_object(raw: str) -> dict[str, Any] | None:
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z]*\n?", "", cleaned)
+        cleaned = re.sub(r"\n?```$", "", cleaned).strip()
+    try:
+        data = json.loads(cleaned)
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        if not match:
+            return None
+        try:
+            data = json.loads(match.group(0))
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
+
+
+def _normalize_illustrations_response(
+    raw: str,
+    doc_filename: str,
+    passages: list[dict[str, Any]],
+    sampled: list[dict[str, Any]],
+) -> dict[str, Any]:
+    data = _extract_json_object(raw)
+    if not data:
+        return FallbackLLMClient().generate_document_illustrations(doc_filename, passages)
+
+    by_chunk = {str(p.get("chunk_id", "")): p for p in passages}
+    raw_outline = data.get("outline") or []
+    outline: list[dict[str, Any]] = []
+    tones = ("sand", "sage", "gold")
+
+    for idx, sec in enumerate(raw_outline[:12], start=1):
+        if not isinstance(sec, dict):
+            continue
+        cid = str(sec.get("chunk_id") or "")
+        src = by_chunk.get(cid) or sampled[(idx - 1) % len(sampled)]
+        highlights = []
+        for h_idx, h in enumerate(sec.get("highlights") or []):
+            if isinstance(h, dict) and str(h.get("sentence", "")).strip():
+                highlights.append(
+                    {
+                        "sentence": str(h["sentence"]).strip(),
+                        "reason": str(h.get("reason") or "Key concept in this section.").strip(),
+                        "tone": tones[h_idx % len(tones)],
+                    }
+                )
+        outline.append(
+            {
+                "id": f"sec-{idx}",
+                "title": str(sec.get("title") or f"Section {idx}").strip(),
+                "chunk_id": str(src.get("chunk_id", "")),
+                "page": int(src.get("page", 1)),
+                "cluster_id": int(src.get("cluster_id", 0)),
+                "cluster_label": str(src.get("cluster_label") or "Notes"),
+                "key_terms": [str(t).strip() for t in (sec.get("key_terms") or []) if str(t).strip()][:5],
+                "summary": str(sec.get("summary") or "").strip(),
+                "passage_text": str(src.get("text", "")),
+                "highlights": highlights,
+            }
+        )
+
+    diagrams: list[dict[str, Any]] = []
+    for d_idx, diag in enumerate(data.get("diagrams") or [], start=1):
+        if not isinstance(diag, dict):
+            continue
+        dtype = str(diag.get("type", "")).lower()
+        if dtype == "flowchart" and isinstance(diag.get("steps"), list) and diag["steps"]:
+            steps = []
+            for s_idx, st in enumerate(diag["steps"][:7], start=1):
+                if not isinstance(st, dict):
+                    continue
+                cid = str(st.get("chunk_id") or "")
+                src = by_chunk.get(cid) or sampled[0]
+                steps.append(
+                    {
+                        "id": f"step-{d_idx}-{s_idx}",
+                        "label": str(st.get("label") or f"Step {s_idx}").strip(),
+                        "detail": str(st.get("detail") or "").strip(),
+                        "chunk_id": str(src.get("chunk_id", "")),
+                        "page": int(src.get("page", 1)),
+                    }
+                )
+            if steps:
+                diagrams.append(
+                    {
+                        "id": f"diag-{d_idx}",
+                        "type": "flowchart",
+                        "title": str(diag.get("title") or "Process Flowchart").strip(),
+                        "subtitle": str(diag.get("subtitle") or "").strip(),
+                        "steps": steps,
+                    }
+                )
+        elif dtype == "comparison" and isinstance(diag.get("columns"), list) and isinstance(diag.get("rows"), list):
+            cols = [str(c).strip() for c in diag["columns"] if str(c).strip()]
+            rows = [
+                [str(cell).strip() for cell in row]
+                for row in diag["rows"]
+                if isinstance(row, list) and row
+            ]
+            if cols and rows:
+                diagrams.append(
+                    {
+                        "id": f"diag-{d_idx}",
+                        "type": "comparison",
+                        "title": str(diag.get("title") or "Comparison Table").strip(),
+                        "subtitle": str(diag.get("subtitle") or "").strip(),
+                        "columns": cols,
+                        "rows": rows[:8],
+                    }
+                )
+
+    if not outline:
+        return FallbackLLMClient().generate_document_illustrations(doc_filename, passages)
+    if not diagrams:
+        fb = FallbackLLMClient().generate_document_illustrations(doc_filename, passages)
+        diagrams = fb.get("diagrams", [])
+    return {"outline": outline, "diagrams": diagrams}
 
 
 def _deterministic_shuffle(items: list[str], seed: int) -> list[str]:

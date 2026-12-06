@@ -2,9 +2,13 @@ import React, { useEffect, useRef } from "react";
 import { Plus, Search, X } from "lucide-react";
 
 const PAGE_META = {
-  map: {
-    title: "Knowledge Map",
-    subtitle: "Explore connected concepts from your uploaded study notes",
+  guide: {
+    title: "Study Guide",
+    subtitle: "Collapsible outline, key-idea highlights, and diagrams from your notes",
+  },
+  cards: {
+    title: "Flashcards",
+    subtitle: "Spaced-repetition study deck that adapts to what you recall or miss",
   },
   ask: {
     title: "Study Tutor",
@@ -27,7 +31,7 @@ export function TopBar({
   onOpenUpload,
 }) {
   const inputRef = useRef(null);
-  const meta = PAGE_META[activeTab] || PAGE_META.map;
+  const meta = PAGE_META[activeTab] || PAGE_META.guide;
 
   useEffect(() => {
     const handleKey = (e) => {

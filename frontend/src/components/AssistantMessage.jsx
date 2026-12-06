@@ -178,12 +178,12 @@ export function AssistantMessage({
                 <button
                   type="button"
                   onClick={() => onShowOnMap?.(primaryCit)}
-                  aria-label="Show source on map"
-                  title="Show on map"
+                  aria-label="Open source in Study Guide"
+                  title="Open in Guide"
                   className="min-h-[36px] px-2.5 rounded-full text-[12px] text-[#bdb4a4] hover:bg-[#27292f] hover:text-[#f2ece1] active:scale-[0.95] flex items-center gap-1 transition-all duration-200 cursor-pointer"
                 >
                   <MapPin className="w-3.5 h-3.5" />
-                  <span>Show on map</span>
+                  <span>Open in Guide</span>
                 </button>
               )}
             </div>
@@ -195,7 +195,7 @@ export function AssistantMessage({
                   onClick={() => onShowOnMap?.(primaryCit)}
                   className="min-h-[34px] px-3 py-1 rounded-full bg-[#27292f] hover:bg-[#2f3137] border border-[#2f3137] text-[12px] font-medium text-[#f2ece1] active:scale-[0.96] transition-all duration-200 cursor-pointer"
                 >
-                  Show me on the map
+                  Open in Guide
                 </button>
                 <button
                   type="button"

@@ -258,14 +258,21 @@ class FirestoreStudyStore:
             return False
 
         all_chunks = self._fs.list_collection(self._user_path(user_id, "chunks"), id_token)
+        all_cards = self._fs.list_collection(self._user_path(user_id, "flashcards"), id_token)
         writes: list[dict[str, Any]] = [
-            {"delete": self._fs.doc_name(self._user_path(user_id, f"documents/{doc_id}"))}
+            {"delete": self._fs.doc_name(self._user_path(user_id, f"documents/{doc_id}"))},
+            {"delete": self._fs.doc_name(self._user_path(user_id, f"document_illustrations/{doc_id}"))},
         ]
         for ch in all_chunks:
             if ch.get("doc_id") == doc_id:
                 cid = ch.get("chunk_id") or ch.get("id")
                 writes.append(
                     {"delete": self._fs.doc_name(self._user_path(user_id, f"chunks/{cid}"))}
+                )
+        for card in all_cards:
+            if card.get("doc_id") == doc_id and card.get("id"):
+                writes.append(
+                    {"delete": self._fs.doc_name(self._user_path(user_id, f"flashcards/{card['id']}"))}
                 )
         self._fs.commit_writes(writes, id_token)
         return True
@@ -765,13 +772,20 @@ class FirestoreStudyStore:
         documents = self.list_documents(user_id=user_id, id_token=id_token)
         attempts = self._fs.list_collection(self._user_path(user_id, "quiz_attempts"), id_token)
         attempts.sort(key=lambda a: a.get("created_at") or "")
+        fc_reviews = self._fs.list_collection(self._user_path(user_id, "flashcard_reviews"), id_token)
+        fc_reviews.sort(key=lambda r: r.get("created_at") or "")
+        flashcards = self.list_flashcards(user_id=user_id, id_token=id_token)
         notes = self._fs.list_collection(self._user_path(user_id, "notes"), id_token)
         clusters = self.list_clusters_for_quiz(user_id=user_id, id_token=id_token)
 
         total_chunks = sum(int(d.get("num_chunks", 0)) for d in documents)
-        avg_score = (
-            round(sum(float(a.get("percentage", 0)) for a in attempts) / len(attempts), 1)
-            if attempts
+        combined = [float(a.get("percentage", 0)) for a in attempts] + [
+            float(r.get("percentage", 0)) for r in fc_reviews
+        ]
+        avg_score = round(sum(combined) / len(combined), 1) if combined else None
+        avg_fc = (
+            round(sum(float(r.get("percentage", 0)) for r in fc_reviews) / len(fc_reviews), 1)
+            if fc_reviews
             else None
         )
 
@@ -782,6 +796,9 @@ class FirestoreStudyStore:
                 "total_notes": len(notes),
                 "total_quizzes": len(attempts),
                 "average_quiz_score": avg_score,
+                "flashcard_total": len(flashcards),
+                "flashcard_reviews": len(fc_reviews),
+                "average_flashcard_score": avg_fc,
             },
             "documents": documents,
             "quiz_history": [
@@ -796,5 +813,284 @@ class FirestoreStudyStore:
                 }
                 for a in attempts
             ],
+            "flashcard_reviews": [
+                {
+                    "id": r.get("id"),
+                    "card_id": r.get("card_id"),
+                    "cluster_id": r.get("cluster_id"),
+                    "cluster_label": r.get("cluster_label"),
+                    "rating": r.get("rating"),
+                    "percentage": r.get("percentage"),
+                    "created_at": r.get("created_at"),
+                }
+                for r in fc_reviews
+            ],
             "clusters": clusters,
         }
+
+    # --- Document chunks, Illustrations & Flashcards ---
+
+    def get_document_chunks(
+        self,
+        doc_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> list[dict[str, Any]]:
+        raw_chunks = self._fs.list_collection(self._user_path(user_id, "chunks"), id_token)
+        clusters = self._fs.list_collection(self._user_path(user_id, "clusters"), id_token)
+        label_by_cid = {int(c.get("id", 0)): c.get("label", "Study Notes") for c in clusters}
+        out = [
+            {
+                "chunk_id": ch.get("chunk_id") or ch.get("id"),
+                "doc_id": ch.get("doc_id", ""),
+                "source_file": ch.get("source_file", ""),
+                "page": int(ch.get("page", 1)),
+                "chunk_index": int(ch.get("chunk_index", 0)),
+                "cluster_id": int(ch.get("cluster_id", 0)),
+                "cluster_label": label_by_cid.get(int(ch.get("cluster_id", 0)), "Study Notes"),
+                "text": ch.get("text", ""),
+            }
+            for ch in raw_chunks
+            if ch.get("doc_id") == doc_id
+        ]
+        out.sort(key=lambda ch: ch["chunk_index"])
+        return out
+
+    def get_document_illustrations(
+        self,
+        doc_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        doc = self._fs.get_doc(
+            self._user_path(user_id, f"document_illustrations/{doc_id}"),
+            id_token,
+        )
+        if not doc:
+            return None
+        payload_json = doc.get("payload_json")
+        if payload_json:
+            return json.loads(payload_json)
+        return None
+
+    def save_document_illustrations(
+        self,
+        doc_id: str,
+        payload: dict[str, Any],
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any]:
+        now = _utc_now_iso()
+        self._fs.set_doc(
+            self._user_path(user_id, f"document_illustrations/{doc_id}"),
+            {
+                "user_id": user_id,
+                "doc_id": doc_id,
+                "payload_json": json.dumps(payload),
+                "created_at": now,
+            },
+            id_token,
+        )
+        return payload
+
+    def save_flashcards(
+        self,
+        cards: list[dict[str, Any]],
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> list[dict[str, Any]]:
+        now = _utc_now_iso()
+        saved: list[dict[str, Any]] = []
+        writes: list[dict[str, Any]] = []
+        for raw in cards:
+            q = str(raw.get("question", "")).strip()
+            a = str(raw.get("answer", "")).strip()
+            if not q or not a:
+                continue
+            cid = str(raw.get("id") or uuid.uuid4())
+            if cid.startswith("draft-"):
+                cid = str(uuid.uuid4())
+            record = {
+                "id": cid,
+                "user_id": user_id,
+                "doc_id": str(raw.get("doc_id") or ""),
+                "chunk_id": str(raw.get("chunk_id") or ""),
+                "cluster_id": int(raw.get("cluster_id") or 0),
+                "cluster_label": str(raw.get("cluster_label") or "Study Notes"),
+                "source_file": str(raw.get("source_file") or ""),
+                "page": int(raw.get("page") or 1),
+                "question": q,
+                "answer": a,
+                "source_passage": str(raw.get("source_passage") or ""),
+                "ease_factor": float(raw.get("ease_factor") or 2.5),
+                "interval_days": float(raw.get("interval_days") or 0.0),
+                "repetitions": int(raw.get("repetitions") or 0),
+                "lapses": int(raw.get("lapses") or 0),
+                "last_rating": raw.get("last_rating"),
+                "last_reviewed_at": raw.get("last_reviewed_at"),
+                "next_review_at": raw.get("next_review_at"),
+                "created_at": str(raw.get("created_at") or now),
+            }
+            writes.append(
+                {
+                    "update": {
+                        "name": self._fs.doc_name(self._user_path(user_id, f"flashcards/{cid}")),
+                        "fields": to_firestore_fields(record),
+                    }
+                }
+            )
+            saved.append(record)
+        if writes:
+            self._fs.commit_writes(writes, id_token)
+        return saved
+
+    def list_flashcards(
+        self,
+        cluster_id: int | None = None,
+        doc_id: str | None = None,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> list[dict[str, Any]]:
+        raw = self._fs.list_collection(self._user_path(user_id, "flashcards"), id_token)
+        out = []
+        for c in raw:
+            if cluster_id is not None and int(c.get("cluster_id", -1)) != int(cluster_id):
+                continue
+            if doc_id and c.get("doc_id") != doc_id:
+                continue
+            out.append(c)
+        out.sort(key=lambda c: c.get("created_at") or "", reverse=True)
+        return out
+
+    def get_flashcard(
+        self,
+        card_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        return self._fs.get_doc(self._user_path(user_id, f"flashcards/{card_id}"), id_token)
+
+    def update_flashcard(
+        self,
+        card_id: str,
+        question: str,
+        answer: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        card = self.get_flashcard(card_id, user_id=user_id, id_token=id_token)
+        if not card:
+            return None
+        self._fs.commit_writes(
+            [
+                {
+                    "update": {
+                        "name": self._fs.doc_name(
+                            self._user_path(user_id, f"flashcards/{card_id}")
+                        ),
+                        "fields": to_firestore_fields(
+                            {"question": question.strip(), "answer": answer.strip()}
+                        ),
+                    },
+                    "updateMask": {"fieldPaths": ["question", "answer"]},
+                }
+            ],
+            id_token,
+        )
+        return self.get_flashcard(card_id, user_id=user_id, id_token=id_token)
+
+    def delete_flashcard(
+        self,
+        card_id: str,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> bool:
+        card = self.get_flashcard(card_id, user_id=user_id, id_token=id_token)
+        if not card:
+            return False
+        self._fs.delete_doc(self._user_path(user_id, f"flashcards/{card_id}"), id_token)
+        return True
+
+    def record_flashcard_review(
+        self,
+        card_id: str,
+        rating: int,
+        schedule: dict[str, Any],
+        score_pct: float,
+        user_id: str = "local",
+        id_token: str = "",
+    ) -> dict[str, Any] | None:
+        card = self.get_flashcard(card_id, user_id=user_id, id_token=id_token)
+        if not card:
+            return None
+        review_id = str(uuid.uuid4())
+        now = schedule.get("last_reviewed_at") or _utc_now_iso()
+        cid = int(card.get("cluster_id") or 0)
+        writes: list[dict[str, Any]] = [
+            {
+                "update": {
+                    "name": self._fs.doc_name(self._user_path(user_id, f"flashcards/{card_id}")),
+                    "fields": to_firestore_fields(
+                        {
+                            "ease_factor": schedule["ease_factor"],
+                            "interval_days": schedule["interval_days"],
+                            "repetitions": schedule["repetitions"],
+                            "lapses": schedule["lapses"],
+                            "last_rating": int(rating),
+                            "last_reviewed_at": now,
+                            "next_review_at": schedule["next_review_at"],
+                        }
+                    ),
+                },
+                "updateMask": {
+                    "fieldPaths": [
+                        "ease_factor",
+                        "interval_days",
+                        "repetitions",
+                        "lapses",
+                        "last_rating",
+                        "last_reviewed_at",
+                        "next_review_at",
+                    ]
+                },
+            },
+            {
+                "update": {
+                    "name": self._fs.doc_name(
+                        self._user_path(user_id, f"flashcard_reviews/{review_id}")
+                    ),
+                    "fields": to_firestore_fields(
+                        {
+                            "id": review_id,
+                            "user_id": user_id,
+                            "card_id": card_id,
+                            "cluster_id": cid,
+                            "cluster_label": card.get("cluster_label") or "Study Notes",
+                            "rating": int(rating),
+                            "percentage": float(score_pct),
+                            "created_at": now,
+                        }
+                    ),
+                }
+            },
+        ]
+        cluster = self.get_cluster(cid, user_id=user_id, id_token=id_token)
+        if cluster:
+            writes.append(
+                {
+                    "update": {
+                        "name": self._fs.doc_name(self._user_path(user_id, f"clusters/{cid}")),
+                        "fields": to_firestore_fields(
+                            {
+                                "review_count": int(cluster.get("review_count", 0)) + 1,
+                                "last_reviewed_at": now,
+                            }
+                        ),
+                    },
+                    "updateMask": {"fieldPaths": ["review_count", "last_reviewed_at"]},
+                }
+            )
+        self._fs.commit_writes(writes, id_token)
+        if card.get("doc_id"):
+            self.touch_documents_studied([card["doc_id"]], user_id=user_id, id_token=id_token)
+        return self.get_flashcard(card_id, user_id=user_id, id_token=id_token)

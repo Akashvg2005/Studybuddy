@@ -4,9 +4,10 @@ import { AppShell } from "./components/AppShell";
 import { AuthModal } from "./components/AuthModal";
 import { ChatThread } from "./components/ChatThread";
 import { ClusterMasteryList } from "./components/ClusterMasteryList";
+import { DocumentStudio } from "./components/DocumentStudio";
 import { EmptyState } from "./components/EmptyState";
 import { FileRow } from "./components/FileRow";
-import { MapCanvas } from "./components/MapCanvas";
+import { FlashcardsView } from "./components/FlashcardsView";
 import { QuizCard } from "./components/QuizCard";
 import { ScoreChart } from "./components/ScoreChart";
 import { Skeleton } from "./components/Skeleton";
@@ -35,6 +36,9 @@ function computeStudyStreak(dashboard, notes) {
   for (const q of dashboard?.quiz_history || []) {
     if (q.created_at) dates.add(q.created_at.slice(0, 10));
   }
+  for (const r of dashboard?.flashcard_reviews || []) {
+    if (r.created_at) dates.add(r.created_at.slice(0, 10));
+  }
   for (const n of notes || []) {
     if (n.created_at) dates.add(n.created_at.slice(0, 10));
   }
@@ -58,7 +62,7 @@ function computeStudyStreak(dashboard, notes) {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState("map");
+  const [activeTab, setActiveTab] = useState("guide");
   const [searchQuery, setSearchQuery] = useState("");
   const [toast, setToast] = useState(null);
 
@@ -69,13 +73,27 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  // Data state
+  // Study Guide (Document Illustrations) state
   const [mapData, setMapData] = useState({ nodes: [], clusters: [], edges: [] });
-  const [mapLoading, setMapLoading] = useState(false);
-  const [mapError, setMapError] = useState("");
-  const [selectedNode, setSelectedNode] = useState(null);
-  const [selectedDetail, setSelectedDetail] = useState(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [selectedGuideDocId, setSelectedGuideDocId] = useState("");
+  const [illustrationsByDoc, setIllustrationsByDoc] = useState({});
+  const [guideLoading, setGuideLoading] = useState(false);
+  const [guideError, setGuideError] = useState("");
+
+  // Flashcards state
+  const [flashcardsData, setFlashcardsData] = useState({
+    cards: [],
+    topics: [],
+    total_due: 0,
+    total_new: 0,
+    total_cards: 0,
+  });
+  const [cardsLoading, setCardsLoading] = useState(false);
+  const [sessionData, setSessionData] = useState(null);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [draftsState, setDraftsState] = useState({ drafts: [], docName: "" });
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [savingDrafts, setSavingDrafts] = useState(false);
 
   // Ask / Chat state
   const [messages, setMessages] = useState([]);
@@ -132,14 +150,17 @@ export default function App() {
 
   const clearWorkspaceData = useCallback(() => {
     setMapData({ nodes: [], clusters: [], edges: [] });
-    setSelectedNode(null);
-    setSelectedDetail(null);
+    setSelectedGuideDocId("");
+    setIllustrationsByDoc({});
+    setFlashcardsData({ cards: [], topics: [], total_due: 0, total_new: 0, total_cards: 0 });
+    setSessionData(null);
+    setDraftsState({ drafts: [], docName: "" });
     setMessages([]);
     setQuizClustersRaw([]);
     setSelectedClusterId(null);
     setActiveQuiz(null);
     setCompletedAttempt(null);
-    setDashboard({ summary: {}, documents: [], quiz_history: [], clusters: [] });
+    setDashboard({ summary: {}, documents: [], quiz_history: [], flashcard_reviews: [], clusters: [] });
   }, []);
 
   // Sync backend upload limits & initialize Firebase Auth config
@@ -189,14 +210,35 @@ export default function App() {
     return () => unsub();
   }, [clearWorkspaceData]);
 
+  const loadFlashcardsAndSession = useCallback(
+    async (clusterId = null) => {
+      if (!authReady) return;
+      if (authEnabled && !user) return;
+      setCardsLoading(true);
+      setSessionLoading(true);
+      const q = clusterId !== null ? `?cluster_id=${encodeURIComponent(clusterId)}` : "";
+      const [fcRes, sessRes] = await Promise.allSettled([
+        authFetch("/api/flashcards", {}, getToken),
+        authFetch(`/api/flashcards/session${q}`, {}, getToken),
+      ]);
+      if (fcRes.status === "fulfilled") {
+        setFlashcardsData(fcRes.value);
+      }
+      if (sessRes.status === "fulfilled") {
+        setSessionData(sessRes.value);
+      }
+      setCardsLoading(false);
+      setSessionLoading(false);
+    },
+    [authReady, authEnabled, user, getToken]
+  );
+
   const loadAllData = useCallback(async () => {
     if (!authReady) return;
     if (authEnabled && !user) return;
 
-    setMapLoading(true);
     setChatLoading(true);
     setLibLoading(true);
-    setMapError("");
     setChatError("");
     setLibError("");
 
@@ -209,10 +251,7 @@ export default function App() {
 
     if (mapRes.status === "fulfilled") {
       setMapData(mapRes.value);
-    } else {
-      setMapError(mapRes.reason?.message || "Failed to load map.");
     }
-    setMapLoading(false);
 
     if (notesRes.status === "fulfilled") {
       const list = [...(notesRes.value.notes || [])].reverse();
@@ -224,6 +263,12 @@ export default function App() {
 
     if (dashRes.status === "fulfilled") {
       setDashboard(dashRes.value);
+      const docs = dashRes.value.documents || [];
+      if (docs.length > 0 && (!selectedGuideDocId || !docs.some((d) => d.id === selectedGuideDocId))) {
+        setSelectedGuideDocId(docs[0].id);
+      } else if (docs.length === 0) {
+        setSelectedGuideDocId("");
+      }
     } else {
       setLibError(dashRes.reason?.message || "Failed to load library.");
     }
@@ -232,19 +277,58 @@ export default function App() {
     if (clustersRes.status === "fulfilled") {
       setQuizClustersRaw(clustersRes.value.clusters || []);
     }
-  }, [authReady, authEnabled, user, getToken]);
+
+    loadFlashcardsAndSession();
+  }, [authReady, authEnabled, user, getToken, selectedGuideDocId, loadFlashcardsAndSession]);
+
+  const loadGuideIllustrations = useCallback(
+    async (docId, refresh = false) => {
+      if (!docId || !authReady) return;
+      if (authEnabled && !user) return;
+      if (!refresh && illustrationsByDoc[docId]) return;
+
+      setGuideLoading(true);
+      setGuideError("");
+      try {
+        const suffix = refresh ? "?refresh=true" : "";
+        const data = await authFetch(
+          `/api/documents/${encodeURIComponent(docId)}/illustrations${suffix}`,
+          {},
+          getToken
+        );
+        setIllustrationsByDoc((prev) => ({ ...prev, [docId]: data }));
+      } catch (err) {
+        setGuideError(err.message || "Failed to load document guide.");
+      } finally {
+        setGuideLoading(false);
+      }
+    },
+    [authReady, authEnabled, user, illustrationsByDoc, getToken]
+  );
+
+  useEffect(() => {
+    if (selectedGuideDocId) {
+      loadGuideIllustrations(selectedGuideDocId, false);
+    }
+  }, [selectedGuideDocId, loadGuideIllustrations]);
 
   useEffect(() => {
     loadAllData();
   }, [loadAllData]);
 
-  // Enrich clusters with mastery % sorted weakest first
+  // Enrich clusters with mastery % sorted weakest first (blends Quiz + Flashcard ratings)
   const rankedClusters = useMemo(() => {
     const scoresByCluster = new Map();
     for (const attempt of dashboard.quiz_history || []) {
       const cid = Number(attempt.cluster_id);
       const arr = scoresByCluster.get(cid) || [];
       arr.push(Number(attempt.percentage) || 0);
+      scoresByCluster.set(cid, arr);
+    }
+    for (const rev of dashboard.flashcard_reviews || []) {
+      const cid = Number(rev.cluster_id);
+      const arr = scoresByCluster.get(cid) || [];
+      arr.push(Number(rev.percentage) || 0);
       scoresByCluster.set(cid, arr);
     }
 
@@ -310,27 +394,121 @@ export default function App() {
     }
   }, [activeTab, rankedClusters, selectedClusterId, quizLoading, startClusterQuiz]);
 
-  // Select node on Map and load detail
-  const handleSelectNode = useCallback(
-    async (node) => {
-      setSelectedNode(node);
-      setSelectedDetail(null);
-      setDetailLoading(true);
+  // Generate AI Q&A flashcard drafts from a document for review & editing before saving
+  const handleGenerateFlashcardDrafts = useCallback(
+    async (docId, switchToCardsTab = false) => {
+      if (!docId) return;
+      if (authEnabled && !user) {
+        setAuthModalOpen(true);
+        return;
+      }
+      setDraftLoading(true);
+      if (switchToCardsTab) setActiveTab("cards");
       try {
-        const detail = await authFetch(
-          `/api/chunks/${encodeURIComponent(node.chunk_id)}`,
-          {},
+        const res = await authFetch(
+          "/api/flashcards/draft",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ doc_id: docId, max_cards: 8 }),
+          },
           getToken
         );
-        setSelectedDetail(detail);
-      } catch {
-        // Fallback to node's inline preview/text
+        setDraftsState({
+          drafts: res.drafts || [],
+          docName: res.document?.filename || "your notes",
+        });
+        if (res.drafts?.length) {
+          showToast(`Drafted ${res.drafts.length} flashcards to review`);
+        }
+      } catch (err) {
+        showToast(err.message || "Failed to draft flashcards", "error");
       } finally {
-        setDetailLoading(false);
+        setDraftLoading(false);
       }
     },
-    [getToken]
+    [authEnabled, user, getToken, showToast]
   );
+
+  const handleSaveFlashcardDrafts = async (editedDrafts) => {
+    const valid = (editedDrafts || []).filter(
+      (c) => c.question?.trim() && c.answer?.trim()
+    );
+    if (valid.length === 0) {
+      showToast("Add at least one card with question and answer", "error");
+      return;
+    }
+    setSavingDrafts(true);
+    try {
+      const res = await authFetch(
+        "/api/flashcards/batch",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cards: valid }),
+        },
+        getToken
+      );
+      setDraftsState({ drafts: [], docName: "" });
+      showToast(`Saved ${res.saved} flashcards to your deck`);
+      await loadFlashcardsAndSession();
+    } catch (err) {
+      showToast(err.message || "Failed to save flashcards", "error");
+    } finally {
+      setSavingDrafts(false);
+    }
+  };
+
+  const handleReviewFlashcard = async (cardId, rating) => {
+    try {
+      const res = await authFetch(
+        `/api/flashcards/${encodeURIComponent(cardId)}/review`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rating }),
+        },
+        getToken
+      );
+      await loadAllData();
+      return res;
+    } catch (err) {
+      showToast(err.message || "Failed to save card rating", "error");
+      return null;
+    }
+  };
+
+  const handleUpdateFlashcard = async (cardId, question, answer) => {
+    try {
+      await authFetch(
+        `/api/flashcards/${encodeURIComponent(cardId)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, answer }),
+        },
+        getToken
+      );
+      showToast("Flashcard updated");
+      await loadFlashcardsAndSession();
+    } catch (err) {
+      showToast(err.message || "Failed to update flashcard", "error");
+    }
+  };
+
+  const handleDeleteFlashcard = async (cardId) => {
+    try {
+      await authFetch(
+        `/api/flashcards/${encodeURIComponent(cardId)}`,
+        { method: "DELETE" },
+        getToken
+      );
+      showToast("Flashcard deleted");
+      await loadFlashcardsAndSession();
+    } catch (err) {
+      showToast(err.message || "Failed to delete flashcard", "error");
+    }
+  };
 
   // Stop active word-by-word streaming
   const stopStreaming = useCallback(() => {
@@ -559,11 +737,15 @@ export default function App() {
         setActiveTab("library");
       }
 
+      let lastUploadedDocId = null;
       for (const file of validFiles) {
         try {
-          await uploadWithStages(file, getToken, (stage, progress) => {
+          const uploaded = await uploadWithStages(file, getToken, (stage, progress) => {
             setActiveUpload({ filename: file.name, stage, progress });
           });
+          if (uploaded?.document?.id) {
+            lastUploadedDocId = uploaded.document.id;
+          }
           showToast(`Indexed ${file.name}`);
         } catch (err) {
           showToast(err.message || `Failed to upload ${file.name}`, "error");
@@ -571,6 +753,11 @@ export default function App() {
       }
       setActiveUpload(null);
       await loadAllData();
+      if (lastUploadedDocId) {
+        setSelectedGuideDocId(lastUploadedDocId);
+        // Prepare AI flashcard drafts ready for review & edit before saving
+        handleGenerateFlashcardDrafts(lastUploadedDocId, false);
+      }
     },
     [
       authEnabled,
@@ -581,6 +768,7 @@ export default function App() {
       getToken,
       showToast,
       loadAllData,
+      handleGenerateFlashcardDrafts,
     ]
   );
 
@@ -624,10 +812,9 @@ export default function App() {
   );
 
   // Cross-tab actions
-  const handleAskAboutNode = (node, summary) => {
+  const handleAskPrompt = (promptText) => {
     setActiveTab("ask");
-    const snippet = (summary || "").slice(0, 180).replace(/\s+/g, " ").trim();
-    handleSendQuestion(`Explain this concept from ${node.source_file}: "${snippet}"`);
+    handleSendQuestion(promptText);
   };
 
   const handleQuizFromMapOrChat = (clusterId) => {
@@ -643,33 +830,61 @@ export default function App() {
     setActiveTab("library");
   };
 
-  const handleShowCitationOnMap = (citation) => {
+  const handleOpenSourceInGuide = (citation) => {
     if (!citation) return;
-    const match = (mapData.nodes || []).find((n) => n.chunk_id === citation.chunk_id);
-    setActiveTab("map");
-    if (match) {
-      handleSelectNode(match);
+    if (citation.doc_id) {
+      setSelectedGuideDocId(citation.doc_id);
     }
+    setActiveTab("guide");
   };
 
+  const combinedScoreHistory = useMemo(() => {
+    const items = [
+      ...(dashboard.quiz_history || []),
+      ...(dashboard.flashcard_reviews || []),
+    ];
+    return items.sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
+  }, [dashboard.quiz_history, dashboard.flashcard_reviews]);
+
   const views = {
-    map: (
-      <MapCanvas
-        mapData={mapData}
-        loading={mapLoading}
-        error={mapError}
-        onRetry={loadAllData}
+    guide: (
+      <DocumentStudio
+        documents={dashboard.documents || []}
+        selectedDocId={selectedGuideDocId}
+        onSelectDoc={setSelectedGuideDocId}
+        illustrations={illustrationsByDoc[selectedGuideDocId] || null}
+        loading={guideLoading}
+        error={guideError}
         searchQuery={searchQuery}
-        selectedNode={selectedNode}
-        selectedDetail={selectedDetail}
-        detailLoading={detailLoading}
-        onSelectNode={handleSelectNode}
-        onCloseInspector={() => {
-          setSelectedNode(null);
-          setSelectedDetail(null);
-        }}
-        onAskAbout={handleAskAboutNode}
-        onQuizMe={handleQuizFromMapOrChat}
+        onRetry={() => loadGuideIllustrations(selectedGuideDocId, true)}
+        onRefreshIllustrations={(docId) => loadGuideIllustrations(docId, true)}
+        onOpenUpload={() => globalUploadInputRef.current?.click()}
+        onAskAbout={handleAskPrompt}
+        onDraftCardsFromDoc={(docId) => handleGenerateFlashcardDrafts(docId, true)}
+      />
+    ),
+    cards: (
+      <FlashcardsView
+        documents={dashboard.documents || []}
+        cards={flashcardsData.cards || []}
+        topics={flashcardsData.topics || []}
+        totalDue={flashcardsData.total_due || 0}
+        totalNew={flashcardsData.total_new || 0}
+        sessionData={sessionData}
+        loading={cardsLoading}
+        sessionLoading={sessionLoading}
+        drafts={draftsState.drafts}
+        draftsDocName={draftsState.docName}
+        draftLoading={draftLoading}
+        savingDrafts={savingDrafts}
+        onGenerateDrafts={(docId) => handleGenerateFlashcardDrafts(docId, false)}
+        onClearDrafts={() => setDraftsState({ drafts: [], docName: "" })}
+        onSaveDrafts={handleSaveFlashcardDrafts}
+        onStartSession={(clusterId) => loadFlashcardsAndSession(clusterId)}
+        onReviewCard={handleReviewFlashcard}
+        onUpdateCard={handleUpdateFlashcard}
+        onDeleteCard={handleDeleteFlashcard}
+        onExplainMissed={handleAskPrompt}
         onOpenUpload={() => globalUploadInputRef.current?.click()}
       />
     ),
@@ -694,7 +909,7 @@ export default function App() {
         onOpenUpload={() => globalUploadInputRef.current?.click()}
         onUploadFiles={(files) => handleUploadFiles(files, { stayInCurrentTab: true })}
         onOpenSource={handleOpenSourceInLibrary}
-        onShowOnMap={handleShowCitationOnMap}
+        onShowOnMap={handleOpenSourceInGuide}
         onQuizCluster={handleQuizFromMapOrChat}
         onCopySuccess={(msg) => showToast(msg)}
       />
@@ -775,13 +990,13 @@ export default function App() {
                 staggerMs={60}
               />
               <StatCard
-                label="Average quiz score"
+                label="Average recall score"
                 value={
                   dashboard.summary?.average_quiz_score != null
                     ? `${dashboard.summary.average_quiz_score}%`
                     : "—"
                 }
-                hint={`${dashboard.summary?.total_quizzes ?? 0} quizzes completed`}
+                hint={`${dashboard.summary?.total_quizzes ?? 0} quizzes · ${dashboard.summary?.flashcard_reviews ?? 0} card reviews`}
                 staggerMs={120}
               />
               <StatCard
@@ -833,7 +1048,7 @@ export default function App() {
                 )}
               </div>
 
-              <ScoreChart history={dashboard.quiz_history || []} />
+              <ScoreChart history={combinedScoreHistory} />
             </div>
           </>
         )}
@@ -866,8 +1081,8 @@ export default function App() {
         searchQuery={searchQuery}
         onSearchChange={(q) => {
           setSearchQuery(q);
-          if (q.trim() && activeTab !== "map") {
-            setActiveTab("map");
+          if (q.trim() && activeTab !== "guide") {
+            setActiveTab("guide");
           }
         }}
         onOpenUpload={() => globalUploadInputRef.current?.click()}
