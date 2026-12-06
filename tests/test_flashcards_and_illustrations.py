@@ -161,3 +161,43 @@ def test_flashcards_and_illustrations_api_flow(tmp_path: Path):
 
     dele = client.delete(f"/api/flashcards/{card_id}")
     assert dele.status_code == 200
+
+
+def test_illustrations_fallback_never_returns_500_on_cache_or_model_error(tmp_path: Path):
+    from app.llm import GeminiLLMClient
+
+    class BrokenGeminiStub(GeminiLLMClient):
+        def __init__(self):
+            self.model = "nonexistent-model"
+
+            class _FakeModels:
+                def generate_content(self, **kwargs):
+                    raise RuntimeError("404 Model not found")
+
+            class _FakeClient:
+                models = _FakeModels()
+
+            self._client = _FakeClient()
+
+    store = StudyStore(data_dir=tmp_path / "data")
+    app = create_app(
+        store=store,
+        embedder=DeterministicKeywordEmbedder(),
+        llm=BrokenGeminiStub(),
+    )
+    client = TestClient(app)
+
+    up = client.post(
+        "/api/upload",
+        files={"file": ("respiration.md", b"# Glycolysis\nGlucose splits into pyruvate generating ATP.", "text/markdown")},
+    )
+    assert up.status_code == 200
+    doc_id = up.json()["document"]["id"]
+
+    ill = client.get(f"/api/documents/{doc_id}/illustrations")
+    assert ill.status_code == 200
+    assert len(ill.json()["outline"]) >= 1
+
+    drafts = client.post("/api/flashcards/draft", json={"doc_id": doc_id, "max_cards": 2})
+    assert drafts.status_code == 200
+    assert len(drafts.json()["drafts"]) >= 1

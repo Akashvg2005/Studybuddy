@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Compass,
   GitBranch,
   Layers,
   MessageCircle,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { getClusterColor } from "../theme";
 import { EmptyState } from "./EmptyState";
+import { Roadmap3D } from "./Roadmap3D";
 import { Skeleton, SmoothLoader } from "./Skeleton";
 
 function renderHighlightedPassage(text, highlights = [], selectedSentence, onSelectHighlight) {
@@ -97,7 +99,7 @@ export function DocumentStudio({
   onAskAbout,
   onDraftCardsFromDoc,
 }) {
-  const [subTab, setSubTab] = useState("outline"); // 'outline' | 'diagrams'
+  const [subTab, setSubTab] = useState("roadmap"); // 'roadmap' | 'outline' | 'diagrams'
   const [collapsedIds, setCollapsedIds] = useState(() => new Set());
   const [activeSectionId, setActiveSectionId] = useState(null);
   const [activeHighlight, setActiveHighlight] = useState(null);
@@ -195,6 +197,20 @@ export function DocumentStudio({
               <button
                 type="button"
                 role="tab"
+                aria-selected={subTab === "roadmap"}
+                onClick={() => setSubTab("roadmap")}
+                className={`min-h-[36px] px-3 rounded-full text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  subTab === "roadmap"
+                    ? "bg-[#d6b88d] text-[#161719] font-semibold"
+                    : "text-[#bdb4a4] hover:text-[#f2ece1]"
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>3D Roadmap</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={subTab === "outline"}
                 onClick={() => setSubTab("outline")}
                 className={`min-h-[36px] px-3 rounded-full text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
@@ -204,7 +220,7 @@ export function DocumentStudio({
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>Outline &amp; Highlights</span>
+                <span>Outline</span>
               </button>
               <button
                 type="button"
@@ -218,7 +234,7 @@ export function DocumentStudio({
                 }`}
               >
                 <GitBranch className="w-3.5 h-3.5" />
-                <span>Diagrams &amp; Tables</span>
+                <span>Diagrams</span>
               </button>
             </div>
 
@@ -265,6 +281,17 @@ export function DocumentStudio({
             onCta={onRetry}
           />
         </div>
+      ) : subTab === "roadmap" ? (
+        <Roadmap3D
+          sections={filteredOutline}
+          docFilename={activeDoc?.filename || ""}
+          onOpenSectionInOutline={(sec) => {
+            setSubTab("outline");
+            setTimeout(() => jumpToSection(sec), 80);
+          }}
+          onAskAbout={onAskAbout}
+          onMakeCards={() => activeDoc && onDraftCardsFromDoc?.(activeDoc.id)}
+        />
       ) : subTab === "outline" ? (
         <div className="grid grid-cols-1 min-[820px]:grid-cols-[320px_1fr] gap-5 items-start">
           {/* Collapsible Outline Tree */}

@@ -206,16 +206,19 @@ class AnthropicLLMClient(LLMClient):
         system_prompt, user_prompt, sampled = _build_quiz_prompts(
             cluster_label, passages, num_questions
         )
-        response = self._client.messages.create(
-            model=self.model,
-            max_tokens=1600,
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_prompt}],
-        )
-        raw = "\n".join(
-            block.text for block in response.content if getattr(block, "type", "") == "text"
-        ).strip()
-        return _normalize_quiz_response(raw, cluster_label, passages, sampled, num_questions)
+        try:
+            response = self._client.messages.create(
+                model=self.model,
+                max_tokens=1600,
+                system=system_prompt,
+                messages=[{"role": "user", "content": user_prompt}],
+            )
+            raw = "\n".join(
+                block.text for block in response.content if getattr(block, "type", "") == "text"
+            ).strip()
+            return _normalize_quiz_response(raw, cluster_label, passages, sampled, num_questions)
+        except Exception:
+            return FallbackLLMClient().generate_quiz(cluster_label, passages, num_questions)
 
     def generate_flashcards(
         self,
@@ -228,16 +231,19 @@ class AnthropicLLMClient(LLMClient):
         system_prompt, user_prompt, sampled = _build_flashcards_prompts(
             doc_filename, passages, max_cards
         )
-        response = self._client.messages.create(
-            model=self.model,
-            max_tokens=1600,
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_prompt}],
-        )
-        raw = "\n".join(
-            block.text for block in response.content if getattr(block, "type", "") == "text"
-        ).strip()
-        return _normalize_flashcards_response(raw, doc_filename, passages, sampled, max_cards)
+        try:
+            response = self._client.messages.create(
+                model=self.model,
+                max_tokens=1600,
+                system=system_prompt,
+                messages=[{"role": "user", "content": user_prompt}],
+            )
+            raw = "\n".join(
+                block.text for block in response.content if getattr(block, "type", "") == "text"
+            ).strip()
+            return _normalize_flashcards_response(raw, doc_filename, passages, sampled, max_cards)
+        except Exception:
+            return FallbackLLMClient().generate_flashcards(doc_filename, passages, max_cards)
 
     def generate_document_illustrations(
         self,
@@ -247,16 +253,19 @@ class AnthropicLLMClient(LLMClient):
         if not passages:
             return {"outline": [], "diagrams": []}
         system_prompt, user_prompt, sampled = _build_illustrations_prompts(doc_filename, passages)
-        response = self._client.messages.create(
-            model=self.model,
-            max_tokens=2000,
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_prompt}],
-        )
-        raw = "\n".join(
-            block.text for block in response.content if getattr(block, "type", "") == "text"
-        ).strip()
-        return _normalize_illustrations_response(raw, doc_filename, passages, sampled)
+        try:
+            response = self._client.messages.create(
+                model=self.model,
+                max_tokens=2000,
+                system=system_prompt,
+                messages=[{"role": "user", "content": user_prompt}],
+            )
+            raw = "\n".join(
+                block.text for block in response.content if getattr(block, "type", "") == "text"
+            ).strip()
+            return _normalize_illustrations_response(raw, doc_filename, passages, sampled)
+        except Exception:
+            return FallbackLLMClient().generate_document_illustrations(doc_filename, passages)
 
 
 class GeminiLLMClient(LLMClient):
@@ -271,7 +280,7 @@ class GeminiLLMClient(LLMClient):
         from google import genai
 
         self._client = genai.Client(api_key=api_key)
-        self.model = model or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self.model = model or os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
 
     def answer_question(self, question: str, contexts: list[dict[str, Any]]) -> str:
         from google.genai import types
@@ -302,18 +311,21 @@ class GeminiLLMClient(LLMClient):
         system_prompt, user_prompt, sampled = _build_quiz_prompts(
             cluster_label, passages, num_questions
         )
-        response = self._client.models.generate_content(
-            model=self.model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.3,
-                max_output_tokens=1600,
-                response_mime_type="application/json",
-            ),
-        )
-        raw = (response.text or "").strip()
-        return _normalize_quiz_response(raw, cluster_label, passages, sampled, num_questions)
+        try:
+            response = self._client.models.generate_content(
+                model=self.model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=0.3,
+                    max_output_tokens=1600,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = (response.text or "").strip()
+            return _normalize_quiz_response(raw, cluster_label, passages, sampled, num_questions)
+        except Exception:
+            return FallbackLLMClient().generate_quiz(cluster_label, passages, num_questions)
 
     def generate_flashcards(
         self,
@@ -328,18 +340,21 @@ class GeminiLLMClient(LLMClient):
         system_prompt, user_prompt, sampled = _build_flashcards_prompts(
             doc_filename, passages, max_cards
         )
-        response = self._client.models.generate_content(
-            model=self.model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.3,
-                max_output_tokens=1600,
-                response_mime_type="application/json",
-            ),
-        )
-        raw = (response.text or "").strip()
-        return _normalize_flashcards_response(raw, doc_filename, passages, sampled, max_cards)
+        try:
+            response = self._client.models.generate_content(
+                model=self.model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=0.3,
+                    max_output_tokens=1600,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = (response.text or "").strip()
+            return _normalize_flashcards_response(raw, doc_filename, passages, sampled, max_cards)
+        except Exception:
+            return FallbackLLMClient().generate_flashcards(doc_filename, passages, max_cards)
 
     def generate_document_illustrations(
         self,
@@ -351,18 +366,21 @@ class GeminiLLMClient(LLMClient):
         from google.genai import types
 
         system_prompt, user_prompt, sampled = _build_illustrations_prompts(doc_filename, passages)
-        response = self._client.models.generate_content(
-            model=self.model,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.25,
-                max_output_tokens=2200,
-                response_mime_type="application/json",
-            ),
-        )
-        raw = (response.text or "").strip()
-        return _normalize_illustrations_response(raw, doc_filename, passages, sampled)
+        try:
+            response = self._client.models.generate_content(
+                model=self.model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=0.25,
+                    max_output_tokens=2200,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = (response.text or "").strip()
+            return _normalize_illustrations_response(raw, doc_filename, passages, sampled)
+        except Exception:
+            return FallbackLLMClient().generate_document_illustrations(doc_filename, passages)
 
 
 class FallbackLLMClient(LLMClient):

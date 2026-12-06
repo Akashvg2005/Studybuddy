@@ -838,17 +838,17 @@ class FirestoreStudyStore:
     ) -> list[dict[str, Any]]:
         raw_chunks = self._fs.list_collection(self._user_path(user_id, "chunks"), id_token)
         clusters = self._fs.list_collection(self._user_path(user_id, "clusters"), id_token)
-        label_by_cid = {int(c.get("id", 0)): c.get("label", "Study Notes") for c in clusters}
+        label_by_cid = {int(c.get("id") or 0): c.get("label") or "Study Notes" for c in clusters}
         out = [
             {
                 "chunk_id": ch.get("chunk_id") or ch.get("id"),
-                "doc_id": ch.get("doc_id", ""),
-                "source_file": ch.get("source_file", ""),
-                "page": int(ch.get("page", 1)),
-                "chunk_index": int(ch.get("chunk_index", 0)),
-                "cluster_id": int(ch.get("cluster_id", 0)),
-                "cluster_label": label_by_cid.get(int(ch.get("cluster_id", 0)), "Study Notes"),
-                "text": ch.get("text", ""),
+                "doc_id": ch.get("doc_id") or "",
+                "source_file": ch.get("source_file") or "",
+                "page": int(ch.get("page") or 1),
+                "chunk_index": int(ch.get("chunk_index") or 0),
+                "cluster_id": int(ch.get("cluster_id") or 0),
+                "cluster_label": label_by_cid.get(int(ch.get("cluster_id") or 0), "Study Notes"),
+                "text": ch.get("text") or "",
             }
             for ch in raw_chunks
             if ch.get("doc_id") == doc_id

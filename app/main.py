@@ -507,11 +507,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="Document not found.")
 
         if not refresh:
-            cached = active_store.get_document_illustrations(
-                doc_id, user_id=user.uid, id_token=user.id_token
-            )
-            if cached:
-                return {"document": doc_meta, **cached}
+            try:
+                cached = active_store.get_document_illustrations(
+                    doc_id, user_id=user.uid, id_token=user.id_token
+                )
+                if cached:
+                    return {"document": doc_meta, **cached}
+            except Exception:
+                pass
 
         chunks = active_store.get_document_chunks(
             doc_id, user_id=user.uid, id_token=user.id_token
@@ -522,9 +525,12 @@ def create_app(
         generated = application.state.llm.generate_document_illustrations(
             doc_meta["filename"], chunks
         )
-        active_store.save_document_illustrations(
-            doc_id, generated, user_id=user.uid, id_token=user.id_token
-        )
+        try:
+            active_store.save_document_illustrations(
+                doc_id, generated, user_id=user.uid, id_token=user.id_token
+            )
+        except Exception:
+            pass
         return {"document": doc_meta, **generated}
 
     @application.post("/api/flashcards/draft")
