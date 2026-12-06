@@ -28,3 +28,6 @@ firestore-debug.log
 # Frontend dependencies
 frontend/node_modules/
 
+
+.vercel
+.env*

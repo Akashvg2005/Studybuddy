@@ -9,16 +9,20 @@ import { MapControls } from "./MapControls";
 import { NodeInspector } from "./NodeInspector";
 import { Skeleton, SmoothLoader } from "./Skeleton";
 
-function createLabelSprite(text, borderHex) {
+function createLabelSprite(text, borderHex, isClusterHub = false) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   const dpr = 2;
-  const font = '600 20px "Inter", system-ui, sans-serif';
+  const font = isClusterHub
+    ? '600 22px "Inter", system-ui, sans-serif'
+    : '600 18px "Inter", system-ui, sans-serif';
   ctx.font = font;
-  const padX = 20;
-  const textW = Math.ceil(ctx.measureText(text).width);
-  const w = Math.max(100, textW + padX * 2) * dpr;
-  const h = 40 * dpr;
+  const dotSpace = isClusterHub ? 22 : 0;
+  const padX = isClusterHub ? 20 : 18;
+  const clipped = text.length > 34 ? `${text.slice(0, 32)}…` : text;
+  const textW = Math.ceil(ctx.measureText(clipped).width);
+  const w = Math.max(110, textW + padX * 2 + dotSpace) * dpr;
+  const h = (isClusterHub ? 44 : 36) * dpr;
   canvas.width = w;
   canvas.height = h;
 
@@ -26,19 +30,26 @@ function createLabelSprite(text, borderHex) {
   const lw = w / dpr;
   const lh = h / dpr;
 
-  ctx.fillStyle = "rgba(31, 32, 36, 0.92)";
+  ctx.fillStyle = isClusterHub ? "rgba(17, 18, 20, 0.9)" : "rgba(31, 32, 36, 0.94)";
   ctx.strokeStyle = borderHex || "#d6b88d";
-  ctx.lineWidth = 2;
+  ctx.lineWidth = isClusterHub ? 2.2 : 1.8;
   ctx.beginPath();
-  ctx.roundRect(1.5, 1.5, lw - 3, lh - 3, 18);
+  ctx.roundRect(1.5, 1.5, lw - 3, lh - 3, lh / 2);
   ctx.fill();
   ctx.stroke();
 
+  if (isClusterHub) {
+    ctx.fillStyle = borderHex || "#d6b88d";
+    ctx.beginPath();
+    ctx.arc(padX + 5, lh / 2, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   ctx.font = font;
   ctx.fillStyle = "#f2ece1";
-  ctx.textAlign = "center";
+  ctx.textAlign = isClusterHub ? "left" : "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, lw / 2, lh / 2 + 1);
+  ctx.fillText(clipped, isClusterHub ? padX + dotSpace : lw / 2, lh / 2 + 0.5);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.minFilter = THREE.LinearFilter;
@@ -46,12 +57,12 @@ function createLabelSprite(text, borderHex) {
     map: texture,
     transparent: true,
     depthWrite: false,
-    opacity: 0,
+    opacity: isClusterHub ? 0.92 : 0,
   });
   const sprite = new THREE.Sprite(mat);
-  const scale = 0.025;
+  const scale = isClusterHub ? 0.028 : 0.024;
   sprite.scale.set(lw * scale, lh * scale, 1);
-  sprite.renderOrder = 10;
+  sprite.renderOrder = isClusterHub ? 12 : 10;
   return sprite;
 }
 
@@ -180,22 +191,24 @@ export function MapCanvas({
     const graphGroup = new THREE.Group();
     scene.add(graphGroup);
 
-    const sphereGeo = new THREE.SphereGeometry(0.32, 22, 22);
+    const sphereGeo = new THREE.SphereGeometry(0.42, 24, 24);
     const nodeMeshes = new Map();
     const meshList = [];
     const posById = new Map();
     const labelSprites = [];
+    const clusterSprites = [];
+    const clusterCentroids = new Map();
 
     nodes.forEach((node, idx) => {
       const colorHex = getClusterColor(node.cluster_id);
       const color = new THREE.Color(colorHex);
       const cCount = clusterCountMap.get(node.cluster_id) || 1;
-      const baseRadiusScale = Math.min(1.55, 0.88 + Math.sqrt(cCount) * 0.18);
+      const baseRadiusScale = Math.min(1.45, 0.88 + Math.sqrt(cCount) * 0.14);
 
       const mat = new THREE.MeshStandardMaterial({
         color,
-        roughness: 0.42,
-        metalness: 0.06,
+        roughness: 0.38,
+        metalness: 0.08,
         transparent: true,
         opacity: prefersReducedMotion ? 0.96 : 0,
       });
@@ -214,14 +227,42 @@ export function MapCanvas({
       meshList.push(mesh);
       posById.set(node.chunk_id, mesh.position);
 
-      // Node label sprite (shown on hover or when zoomed in)
+      const entry = clusterCentroids.get(node.cluster_id) || {
+        sumX: 0,
+        sumY: 0,
+        sumZ: 0,
+        maxY: -Infinity,
+        count: 0,
+        label: node.cluster_label || "Topic",
+        colorHex,
+      };
+      entry.sumX += node.x;
+      entry.sumY += node.y;
+      entry.sumZ += node.z;
+      entry.maxY = Math.max(entry.maxY, node.y);
+      entry.count += 1;
+      clusterCentroids.set(node.cluster_id, entry);
+
+      // Node label sprite (shown on hover or when zoomed close)
       const labelText = `${node.source_file} · p.${node.page ?? 1}`;
-      const sprite = createLabelSprite(labelText, colorHex);
-      sprite.position.set(node.x, node.y + 0.85 * baseRadiusScale, node.z);
+      const sprite = createLabelSprite(labelText, colorHex, false);
+      sprite.position.set(node.x, node.y + 0.95 * baseRadiusScale, node.z);
       sprite.userData = { chunkId: node.chunk_id, clusterId: node.cluster_id };
       graphGroup.add(sprite);
       labelSprites.push(sprite);
     });
+
+    // Always-visible Topic Cluster Anchor Labels
+    for (const [clusterId, info] of clusterCentroids.entries()) {
+      const cx = info.sumX / info.count;
+      const cz = info.sumZ / info.count;
+      const topY = Math.max(info.sumY / info.count + 1.4, info.maxY + 1.2);
+      const hubSprite = createLabelSprite(info.label, info.colorHex, true);
+      hubSprite.position.set(cx, topY, cz);
+      hubSprite.userData = { clusterId, targetOpacity: 0.92 };
+      graphGroup.add(hubSprite);
+      clusterSprites.push(hubSprite);
+    }
 
     // Edges
     let edgeGeo = null;
@@ -244,7 +285,7 @@ export function MapCanvas({
         const edgeMat = new THREE.LineBasicMaterial({
           color: 0x464850,
           transparent: true,
-          opacity: 0.58,
+          opacity: 0.34,
         });
         graphGroup.add(new THREE.LineSegments(edgeGeo, edgeMat));
       }
@@ -333,6 +374,7 @@ export function MapCanvas({
       controls,
       nodeMeshes,
       labelSprites,
+      clusterSprites,
       boxCenter,
       fitDist,
       hoveredIdRef: () => hoveredIdLocal,
@@ -404,6 +446,12 @@ export function MapCanvas({
         const showLabel = isHovered || zoomedIn;
         sprite.material.opacity = showLabel ? 0.95 : 0;
         sprite.visible = showLabel;
+      }
+
+      for (const cSprite of clusterSprites) {
+        const targetOp = cSprite.userData.targetOpacity ?? 0.92;
+        cSprite.material.opacity += (targetOp - cSprite.material.opacity) * 0.14;
+        cSprite.visible = cSprite.material.opacity > 0.04;
       }
 
       controls.update();
@@ -478,6 +526,12 @@ export function MapCanvas({
         ctx.flyTo?.(center, null);
       }
     }
+
+    for (const cSprite of ctx.clusterSprites || []) {
+      const outside =
+        isolatedClusterId !== null && cSprite.userData.clusterId !== isolatedClusterId;
+      cSprite.userData.targetOpacity = outside ? 0.15 : 0.94;
+    }
   }, [searchQuery, matchedIds, isolatedClusterId, selectedNode]);
 
   const zoomBy = (factor) => {
@@ -500,6 +554,43 @@ export function MapCanvas({
 
   const handleToggleCluster = (clusterId) => {
     setIsolatedClusterId((prev) => (prev === clusterId ? null : clusterId));
+  };
+
+  const visibleNodes = useMemo(() => {
+    return nodes.filter((n) => {
+      if (searchQuery?.trim() && !matchedIds.has(n.chunk_id)) return false;
+      if (isolatedClusterId !== null && n.cluster_id !== isolatedClusterId) return false;
+      return true;
+    });
+  }, [nodes, searchQuery, matchedIds, isolatedClusterId]);
+
+  const groupedClusters = useMemo(() => {
+    const groups = new Map();
+    for (const c of clusters) {
+      groups.set(c.id, { cluster: c, items: [] });
+    }
+    for (const n of visibleNodes) {
+      if (!groups.has(n.cluster_id)) {
+        groups.set(n.cluster_id, {
+          cluster: { id: n.cluster_id, label: n.cluster_label || "Topic", chunk_count: 1 },
+          items: [],
+        });
+      }
+      groups.get(n.cluster_id).items.push(n);
+    }
+    return [...groups.values()].filter((g) => g.items.length > 0);
+  }, [clusters, visibleNodes]);
+
+  const selectedList = visibleNodes.length > 0 ? visibleNodes : nodes;
+  const selectedIndex = selectedNode
+    ? selectedList.findIndex((n) => n.chunk_id === selectedNode.chunk_id)
+    : -1;
+
+  const stepNode = (delta) => {
+    if (!selectedList.length) return;
+    const base = selectedIndex >= 0 ? selectedIndex : 0;
+    const nextIdx = (base + delta + selectedList.length) % selectedList.length;
+    onSelectNode(selectedList[nextIdx]);
   };
 
   if (loading) {
@@ -547,154 +638,162 @@ export function MapCanvas({
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161719]">
-      {/* 3D Canvas or 2D Accessible List Fallback */}
+      {/* 3D Canvas or Clean Topic-Grouped List View */}
       {is2DMode ? (
-        <div className="h-full w-full overflow-y-auto p-6 pt-20 pb-24 max-w-4xl mx-auto">
-          {/* Animated SVG summary graph */}
-          <div className="bg-[#1f2024] border border-[#2f3137] rounded-[22px] p-4 mb-5 shadow-warm">
-            <svg
-              viewBox="0 0 600 180"
-              className="w-full h-[140px]"
-              role="img"
-              aria-label="2D topic connection overview"
-            >
-              {edges.slice(0, 40).map((e, i) => {
-                const aIdx = nodes.findIndex((n) => n.chunk_id === e.source);
-                const bIdx = nodes.findIndex((n) => n.chunk_id === e.target);
-                if (aIdx < 0 || bIdx < 0) return null;
-                const x1 = 40 + ((aIdx * 79) % 520);
-                const y1 = 30 + ((aIdx * 47) % 120);
-                const x2 = 40 + ((bIdx * 79) % 520);
-                const y2 = 30 + ((bIdx * 47) % 120);
-                return (
-                  <line
-                    key={`${e.source}-${e.target}-${i}`}
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
-                    stroke="#2f3137"
-                    strokeWidth="1.5"
-                    className="anim-edge"
-                    style={{ "--dash-len": 260 }}
-                  />
-                );
-              })}
-              {nodes.map((n, idx) => {
-                const cx = 40 + ((idx * 79) % 520);
-                const cy = 30 + ((idx * 47) % 120);
-                const dimmed =
-                  (searchQuery && !matchedIds.has(n.chunk_id)) ||
-                  (isolatedClusterId !== null && n.cluster_id !== isolatedClusterId);
-                return (
-                  <circle
-                    key={n.chunk_id}
-                    cx={cx}
-                    cy={cy}
-                    r="6"
-                    fill={getClusterColor(n.cluster_id)}
-                    opacity={dimmed ? 0.2 : 0.95}
-                    className="anim-pop cursor-pointer"
-                    style={{ "--stagger": `${Math.min(idx, 15) * 70}ms` }}
-                    onClick={() => onSelectNode(n)}
-                  />
-                );
-              })}
-            </svg>
-          </div>
-
-          <div
-            role="list"
-            aria-label="Knowledge map nodes"
-            className="grid gap-3 sm:grid-cols-2"
-          >
-            {nodes.map((n, idx) => {
-              const dimmed =
-                (searchQuery && !matchedIds.has(n.chunk_id)) ||
-                (isolatedClusterId !== null && n.cluster_id !== isolatedClusterId);
-              const color = getClusterColor(n.cluster_id);
-              const isSelected = selectedNode?.chunk_id === n.chunk_id;
+        <div className="h-full w-full overflow-y-auto px-4 sm:px-6 pt-16 pb-28 max-w-4xl mx-auto space-y-5">
+          {groupedClusters.length === 0 ? (
+            <div className="py-16 text-center text-[14px] text-[#bdb4a4]">
+              No matching notes in this topic or search filter.
+            </div>
+          ) : (
+            groupedClusters.map(({ cluster, items }, gIdx) => {
+              const color = getClusterColor(cluster.id);
               return (
-                <button
-                  key={n.chunk_id}
-                  type="button"
-                  role="listitem"
-                  onClick={() => onSelectNode(n)}
-                  style={{ "--stagger": `${Math.min(idx, 12) * 70}ms` }}
-                  className={`anim-pop card-3d-hover text-left bg-[#1f2024] border rounded-[16px] p-4 shadow-warm cursor-pointer min-h-[44px] ${
-                    isSelected
-                      ? "border-[#d6b88d] ring-2 ring-[#d6b88d]/25"
-                      : "border-[#2f3137] hover:border-[#d6b88d]"
-                  } ${dimmed ? "opacity-35" : "opacity-100"}`}
+                <section
+                  key={cluster.id}
+                  style={{ "--stagger": `${Math.min(gIdx, 8) * 60}ms` }}
+                  className="anim-rise bg-[#1f2024] border border-[#2f3137] rounded-[22px] p-4 sm:p-5 shadow-warm space-y-3"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#bdb4a4]">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: color }}
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}66` }}
+                        aria-hidden="true"
                       />
-                      {n.cluster_label}
-                    </span>
-                    <span className="text-[11px] text-[#878073]">
-                      p.{n.page ?? 1}
-                    </span>
+                      <h2 className="font-heading text-[18px] font-semibold text-[#f2ece1] truncate">
+                        {cluster.label}
+                      </h2>
+                      <span className="text-[12px] text-[#878073] shrink-0">
+                        {items.length} {items.length === 1 ? "note" : "notes"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onQuizMe(cluster.id)}
+                      className="min-h-[34px] px-3 rounded-full bg-[#2e2820] border border-[#d6b88d]/30 text-[12px] font-medium text-[#d6b88d] hover:bg-[#d6b88d] hover:text-[#161719] transition-colors cursor-pointer"
+                    >
+                      Quiz this topic
+                    </button>
                   </div>
-                  <div className="font-heading text-[15px] font-semibold text-[#f2ece1] mb-1 truncate">
-                    {n.source_file}
+
+                  <div role="list" aria-label={cluster.label} className="grid gap-2.5 sm:grid-cols-2">
+                    {items.map((n) => {
+                      const isSelected = selectedNode?.chunk_id === n.chunk_id;
+                      return (
+                        <button
+                          key={n.chunk_id}
+                          type="button"
+                          role="listitem"
+                          onClick={() => onSelectNode(n)}
+                          className={`card-3d-hover text-left rounded-[16px] border p-3.5 cursor-pointer min-h-[44px] ${
+                            isSelected
+                              ? "border-[#d6b88d] bg-[#2e2820]"
+                              : "border-[#2f3137] bg-[#161719]/65 hover:border-[#d6b88d]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-medium text-[13.5px] text-[#f2ece1] truncate">
+                              {n.source_file}
+                            </span>
+                            <span className="text-[11px] text-[#878073] shrink-0">
+                              p.{n.page ?? 1}
+                            </span>
+                          </div>
+                          <p className="text-[12.5px] text-[#bdb4a4] line-clamp-2">{n.preview}</p>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <p className="text-[12.5px] text-[#bdb4a4] line-clamp-2">{n.preview}</p>
-                </button>
+                </section>
               );
-            })}
-          </div>
+            })
+          )}
         </div>
       ) : (
         <div ref={mountRef} className="h-full w-full" aria-label="3D Knowledge Graph Canvas" />
       )}
 
-      {/* Top-left floating status & match pills */}
-      <div className="absolute top-4 left-4 z-10 flex items-center gap-2 flex-wrap">
+      {/* Top-left floating status & simple quick-start guidance */}
+      <div className="absolute top-4 left-4 z-10 flex items-center gap-2 flex-wrap pointer-events-none">
         <span className="map-glass border border-[#2f3137] rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#f2ece1] flex items-center gap-2 shadow-warm">
           <span className="w-2 h-2 rounded-full bg-[#6fa388]" aria-hidden="true" />
-          Ready · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
+          {nodes.length} {nodes.length === 1 ? "note" : "notes"} · {clusters.length}{" "}
+          {clusters.length === 1 ? "topic" : "topics"}
         </span>
+        {!is2DMode && !selectedNode && (
+          <span className="hidden sm:inline-flex map-glass border border-[#2f3137] rounded-full px-3.5 py-1.5 text-[12px] text-[#bdb4a4] shadow-warm">
+            Click any dot to read · Click a topic below to focus
+          </span>
+        )}
         {searchQuery?.trim() && (
-          <span className="map-glass border border-[#2f3137] rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#d6b88d] shadow-warm">
+          <span className="map-glass border border-[#d6b88d]/40 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-[#d6b88d] shadow-warm">
             {matchedIds.size} {matchedIds.size === 1 ? "match" : "matches"}
           </span>
         )}
       </div>
 
-      {/* Hover high-contrast sand pill tooltip */}
+      {/* Informative hover tooltip */}
       {hoveredNode && !is2DMode && (
         <div
           role="tooltip"
           style={{ left: tooltipPos.x, top: tooltipPos.y }}
-          className="absolute z-20 pointer-events-none bg-[#f2ece1] text-[#161719] rounded-full px-3.5 py-1.5 text-[12px] font-medium shadow-warm-lg flex items-center gap-2 max-w-[260px]"
+          className="absolute z-20 pointer-events-none bg-[#1f2024] border border-[#d6b88d]/50 text-[#f2ece1] rounded-[16px] px-3.5 py-2 text-[12px] shadow-warm-lg max-w-[260px] space-y-0.5"
         >
-          <span className="truncate">{hoveredNode.source_file}</span>
-          <span className="text-[#5c564b] shrink-0">
-            · {clusterCountMap.get(hoveredNode.cluster_id) || 1} chunks
-          </span>
+          <div className="flex items-center gap-1.5 font-semibold text-[#d6b88d]">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: getClusterColor(hoveredNode.cluster_id) }}
+            />
+            <span className="truncate">{hoveredNode.cluster_label}</span>
+          </div>
+          <div className="text-[#f2ece1] truncate">
+            {hoveredNode.source_file} · p.{hoveredNode.page ?? 1}
+          </div>
+          {hoveredNode.preview && (
+            <div className="text-[11px] text-[#bdb4a4] line-clamp-2 leading-snug">
+              {hoveredNode.preview}
+            </div>
+          )}
         </div>
       )}
 
       {/* Bottom-left cluster legend */}
-      <div className="absolute bottom-4 left-4 z-10">
+      <div className="absolute bottom-4 left-4 right-4 sm:right-auto z-10 pointer-events-auto">
         <ClusterLegend
           clusters={clusters}
           isolatedClusterId={isolatedClusterId}
           onToggleCluster={handleToggleCluster}
+          onClearIsolation={() => setIsolatedClusterId(null)}
         />
       </div>
 
       {/* Bottom-right glass controls */}
-      <div className="absolute bottom-4 right-4 z-10">
+      <div className="absolute bottom-4 right-4 z-10 hidden sm:block">
         <MapControls
           onZoomIn={() => zoomBy(0.76)}
           onZoomOut={() => zoomBy(1.3)}
-          onFit={fitView}
+          onFit={() => {
+            setIsolatedClusterId(null);
+            fitView();
+          }}
           is2DMode={is2DMode}
+          onSet2D={setIs2DMode}
+          onToggle2D={() => setIs2DMode((v) => !v)}
+        />
+      </div>
+
+      {/* Compact mobile top-right 3D/List toggle so it never collides with bottom legend */}
+      <div className="absolute top-3.5 right-3.5 z-10 sm:hidden">
+        <MapControls
+          onZoomIn={() => zoomBy(0.76)}
+          onZoomOut={() => zoomBy(1.3)}
+          onFit={() => {
+            setIsolatedClusterId(null);
+            fitView();
+          }}
+          is2DMode={is2DMode}
+          onSet2D={setIs2DMode}
           onToggle2D={() => setIs2DMode((v) => !v)}
         />
       </div>
@@ -707,6 +806,11 @@ export function MapCanvas({
         clusterChunkCount={
           selectedNode ? clusterCountMap.get(selectedNode.cluster_id) || 1 : 0
         }
+        nodePositionLabel={
+          selectedIndex >= 0 ? `${selectedIndex + 1} of ${selectedList.length}` : undefined
+        }
+        onPrevNode={selectedList.length > 1 ? () => stepNode(-1) : undefined}
+        onNextNode={selectedList.length > 1 ? () => stepNode(1) : undefined}
         onClose={onCloseInspector}
         onAskAbout={onAskAbout}
         onQuizMe={onQuizMe}
