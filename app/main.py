@@ -25,7 +25,7 @@ from app.cluster import cluster_and_project
 from app.firestore_store import FirestoreStudyStore
 from app.ingest import SUPPORTED_EXTENSIONS, Embedder, get_embedder, ingest_document
 from app.llm import LLMClient, get_llm_client
-from app.quiz import create_quiz, submit_quiz
+from app.quiz import check_quiz_question, create_quiz, submit_quiz
 from app.rag import ask_question
 from app.rate_limit import (
     SlidingWindowRateLimiter,
@@ -50,6 +50,12 @@ class QuizGenerateRequest(BaseModel):
 class QuizSubmitRequest(BaseModel):
     quiz_id: str = Field(..., min_length=1)
     answers: dict[str, str] = Field(default_factory=dict)
+
+
+class QuizCheckRequest(BaseModel):
+    quiz_id: str = Field(..., min_length=1)
+    question_id: str = Field(..., min_length=1)
+    answer: str = Field(default="")
 
 
 def _sanitize_filename(filename: str) -> str:
@@ -381,6 +387,23 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.post("/api/quiz/check")
+    def check_quiz_route(
+        payload: QuizCheckRequest,
+        user: AuthUser = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return check_quiz_question(
+                quiz_id=payload.quiz_id,
+                question_id=payload.question_id,
+                user_answer=payload.answer,
+                store=active_store,
+                user_id=user.uid,
+                id_token=user.id_token,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @application.post("/api/quiz/submit")
     def submit_quiz_route(

@@ -1,0 +1,825 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, CheckSquare } from "lucide-react";
+import { AppShell } from "./components/AppShell";
+import { AuthModal } from "./components/AuthModal";
+import { ChatThread } from "./components/ChatThread";
+import { ClusterMasteryList } from "./components/ClusterMasteryList";
+import { EmptyState } from "./components/EmptyState";
+import { FileRow } from "./components/FileRow";
+import { MapCanvas } from "./components/MapCanvas";
+import { QuizCard } from "./components/QuizCard";
+import { ScoreChart } from "./components/ScoreChart";
+import { Skeleton } from "./components/Skeleton";
+import { StatCard } from "./components/StatCard";
+import { Toast } from "./components/Toast";
+import { UploadDropzone } from "./components/UploadDropzone";
+import { ViewTransition } from "./components/ViewTransition";
+import { authFetch, uploadWithStages } from "./lib/api";
+import {
+  ensureFirebaseAuth,
+  logoutUser,
+  mapAuthError,
+  registerEmail,
+  signInEmail,
+  signInGoogle,
+  subscribeAuth,
+} from "./lib/firebase";
+
+function computeStudyStreak(dashboard, notes) {
+  const dates = new Set();
+  for (const d of dashboard?.documents || []) {
+    if (d.last_studied_at) dates.add(d.last_studied_at.slice(0, 10));
+    if (d.uploaded_at) dates.add(d.uploaded_at.slice(0, 10));
+  }
+  for (const q of dashboard?.quiz_history || []) {
+    if (q.created_at) dates.add(q.created_at.slice(0, 10));
+  }
+  for (const n of notes || []) {
+    if (n.created_at) dates.add(n.created_at.slice(0, 10));
+  }
+  if (dates.size === 0) return 0;
+
+  let streak = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 60; i++) {
+    const key = cursor.toISOString().slice(0, 10);
+    if (dates.has(key)) {
+      streak += 1;
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    } else if (i === 0) {
+      // Allow streak counting from yesterday if nothing studied yet today
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState("map");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [toast, setToast] = useState(null);
+
+  // Auth state
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [fbAuth, setFbAuth] = useState(null);
+  const [user, setUser] = useState(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  // Data state
+  const [mapData, setMapData] = useState({ nodes: [], clusters: [], edges: [] });
+  const [mapLoading, setMapLoading] = useState(false);
+  const [mapError, setMapError] = useState("");
+  const [selectedNode, setSelectedNode] = useState(null);
+  const [selectedDetail, setSelectedDetail] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  // Ask / Chat state
+  const [messages, setMessages] = useState([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
+  const [chatInput, setChatInput] = useState("");
+  const [topK, setTopK] = useState(5);
+  const [isSending, setIsSending] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const streamTimerRef = useRef(null);
+
+  // Quiz state
+  const [quizClustersRaw, setQuizClustersRaw] = useState([]);
+  const [selectedClusterId, setSelectedClusterId] = useState(null);
+  const [activeQuiz, setActiveQuiz] = useState(null);
+  const [quizLoading, setQuizLoading] = useState(false);
+  const [quizError, setQuizError] = useState("");
+  const [quizIdx, setQuizIdx] = useState(0);
+  const [quizAnswers, setQuizAnswers] = useState({});
+  const [quizFeedback, setQuizFeedback] = useState({});
+  const [checkingAnswer, setCheckingAnswer] = useState(false);
+  const [submittingQuiz, setSubmittingQuiz] = useState(false);
+  const [completedAttempt, setCompletedAttempt] = useState(null);
+
+  // Library state
+  const [dashboard, setDashboard] = useState({
+    summary: {},
+    documents: [],
+    quiz_history: [],
+    clusters: [],
+  });
+  const [libLoading, setLibLoading] = useState(false);
+  const [libError, setLibError] = useState("");
+  const [activeUpload, setActiveUpload] = useState(null);
+  const [highlightedDocId, setHighlightedDocId] = useState(null);
+  const globalUploadInputRef = useRef(null);
+
+  const showToast = useCallback((message, tone = "dark") => {
+    setToast({ message, tone, id: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const getToken = useCallback(async () => {
+    if (!authEnabled) return null;
+    if (!fbAuth?.currentUser) return null;
+    return fbAuth.currentUser.getIdToken();
+  }, [authEnabled, fbAuth]);
+
+  const clearWorkspaceData = useCallback(() => {
+    setMapData({ nodes: [], clusters: [], edges: [] });
+    setSelectedNode(null);
+    setSelectedDetail(null);
+    setMessages([]);
+    setQuizClustersRaw([]);
+    setSelectedClusterId(null);
+    setActiveQuiz(null);
+    setCompletedAttempt(null);
+    setDashboard({ summary: {}, documents: [], quiz_history: [], clusters: [] });
+  }, []);
+
+  // Initialize Firebase Auth config
+  useEffect(() => {
+    let unsub = () => {};
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/config");
+        const cfg = res.ok ? await res.json() : { enabled: false };
+        const enabled = Boolean(cfg.enabled && cfg.firebase);
+        setAuthEnabled(enabled);
+
+        if (!enabled) {
+          setAuthReady(true);
+          return;
+        }
+        const authInst = ensureFirebaseAuth(cfg.firebase);
+        setFbAuth(authInst);
+        unsub = subscribeAuth(authInst, (u) => {
+          setUser(u);
+          setAuthReady(true);
+          if (u) {
+            setAuthModalOpen(false);
+          } else {
+            clearWorkspaceData();
+            setAuthModalOpen(true);
+          }
+        });
+      } catch {
+        setAuthReady(true);
+      }
+    })();
+    return () => unsub();
+  }, [clearWorkspaceData]);
+
+  const loadAllData = useCallback(async () => {
+    if (!authReady) return;
+    if (authEnabled && !user) return;
+
+    setMapLoading(true);
+    setChatLoading(true);
+    setLibLoading(true);
+    setMapError("");
+    setChatError("");
+    setLibError("");
+
+    const [mapRes, notesRes, dashRes, clustersRes] = await Promise.allSettled([
+      authFetch("/api/map", {}, getToken),
+      authFetch("/api/notes", {}, getToken),
+      authFetch("/api/dashboard", {}, getToken),
+      authFetch("/api/quiz/clusters", {}, getToken),
+    ]);
+
+    if (mapRes.status === "fulfilled") {
+      setMapData(mapRes.value);
+    } else {
+      setMapError(mapRes.reason?.message || "Failed to load map.");
+    }
+    setMapLoading(false);
+
+    if (notesRes.status === "fulfilled") {
+      const list = [...(notesRes.value.notes || [])].reverse();
+      setMessages(list);
+    } else {
+      setChatError(notesRes.reason?.message || "Failed to load chat notes.");
+    }
+    setChatLoading(false);
+
+    if (dashRes.status === "fulfilled") {
+      setDashboard(dashRes.value);
+    } else {
+      setLibError(dashRes.reason?.message || "Failed to load library.");
+    }
+    setLibLoading(false);
+
+    if (clustersRes.status === "fulfilled") {
+      setQuizClustersRaw(clustersRes.value.clusters || []);
+    }
+  }, [authReady, authEnabled, user, getToken]);
+
+  useEffect(() => {
+    loadAllData();
+  }, [loadAllData]);
+
+  // Enrich clusters with mastery % sorted weakest first
+  const rankedClusters = useMemo(() => {
+    const scoresByCluster = new Map();
+    for (const attempt of dashboard.quiz_history || []) {
+      const cid = Number(attempt.cluster_id);
+      const arr = scoresByCluster.get(cid) || [];
+      arr.push(Number(attempt.percentage) || 0);
+      scoresByCluster.set(cid, arr);
+    }
+
+    return [...quizClustersRaw]
+      .map((c) => {
+        const scores = scoresByCluster.get(Number(c.id)) || [];
+        const masteryPct =
+          scores.length > 0
+            ? scores.reduce((a, b) => a + b, 0) / scores.length
+            : 0;
+        return { ...c, masteryPct };
+      })
+      .sort((a, b) => {
+        if (a.masteryPct !== b.masteryPct) return a.masteryPct - b.masteryPct;
+        return (a.review_count || 0) - (b.review_count || 0);
+      });
+  }, [quizClustersRaw, dashboard.quiz_history]);
+
+  // Select weakest cluster automatically when entering Quiz with no active selection
+  const startClusterQuiz = useCallback(
+    async (clusterId) => {
+      if (authEnabled && !user) {
+        setAuthModalOpen(true);
+        return;
+      }
+      setSelectedClusterId(clusterId);
+      setQuizLoading(true);
+      setQuizError("");
+      setActiveQuiz(null);
+      setQuizIdx(0);
+      setQuizAnswers({});
+      setQuizFeedback({});
+      setCompletedAttempt(null);
+
+      try {
+        const payload = await authFetch(
+          "/api/quiz/generate",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cluster_id: clusterId, num_questions: 5 }),
+          },
+          getToken
+        );
+        setActiveQuiz(payload);
+      } catch (err) {
+        setQuizError(err.message || "Failed to generate quiz.");
+      } finally {
+        setQuizLoading(false);
+      }
+    },
+    [authEnabled, user, getToken]
+  );
+
+  useEffect(() => {
+    if (
+      activeTab === "quiz" &&
+      rankedClusters.length > 0 &&
+      selectedClusterId === null &&
+      !quizLoading
+    ) {
+      startClusterQuiz(rankedClusters[0].id);
+    }
+  }, [activeTab, rankedClusters, selectedClusterId, quizLoading, startClusterQuiz]);
+
+  // Select node on Map and load detail
+  const handleSelectNode = useCallback(
+    async (node) => {
+      setSelectedNode(node);
+      setSelectedDetail(null);
+      setDetailLoading(true);
+      try {
+        const detail = await authFetch(
+          `/api/chunks/${encodeURIComponent(node.chunk_id)}`,
+          {},
+          getToken
+        );
+        setSelectedDetail(detail);
+      } catch {
+        // Fallback to node's inline preview/text
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [getToken]
+  );
+
+  // Stop active word-by-word streaming
+  const stopStreaming = useCallback(() => {
+    if (streamTimerRef.current) {
+      clearInterval(streamTimerRef.current);
+      streamTimerRef.current = null;
+    }
+    setIsStreaming(false);
+    setMessages((prev) =>
+      prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m))
+    );
+  }, []);
+
+  // Send question to /api/ask and stream words at ~36ms per word
+  const handleSendQuestion = useCallback(
+    async (rawQuestion) => {
+      const question = (rawQuestion || "").trim();
+      if (!question || isSending) return;
+      if (authEnabled && !user) {
+        setAuthModalOpen(true);
+        showToast("Sign in to ask StudyBuddy", "error");
+        return;
+      }
+
+      stopStreaming();
+      setChatInput("");
+      setIsSending(true);
+
+      const tempId = `pending-${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: tempId,
+          question,
+          answer: "",
+          displayedAnswer: "",
+          citations: [],
+          isPending: true,
+          isStreaming: false,
+        },
+      ]);
+
+      try {
+        const data = await authFetch(
+          "/api/ask",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question, top_k: topK }),
+          },
+          getToken
+        );
+
+        const fullAnswer = data.answer || "";
+        const words = fullAnswer.split(/(\s+)/);
+        const msgId = data.note_id || tempId;
+
+        setIsSending(false);
+        setIsStreaming(true);
+
+        let wordIndex = 0;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                  id: msgId,
+                  question: data.question,
+                  answer: fullAnswer,
+                  displayedAnswer: "",
+                  citations: data.citations || [],
+                  isPending: false,
+                  isStreaming: true,
+                }
+              : m
+          )
+        );
+
+        streamTimerRef.current = setInterval(() => {
+          wordIndex += 2; // word + trailing whitespace token
+          if (wordIndex >= words.length) {
+            clearInterval(streamTimerRef.current);
+            streamTimerRef.current = null;
+            setIsStreaming(false);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === msgId
+                  ? { ...m, displayedAnswer: fullAnswer, isStreaming: false }
+                  : m
+              )
+            );
+            loadAllData();
+          } else {
+            const partial = words.slice(0, wordIndex).join("");
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === msgId ? { ...m, displayedAnswer: partial } : m
+              )
+            );
+          }
+        }, 38);
+      } catch (err) {
+        setIsSending(false);
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setChatInput(question);
+        showToast(err.message || "Failed to send message", "error");
+      }
+    },
+    [isSending, authEnabled, user, stopStreaming, topK, getToken, showToast, loadAllData]
+  );
+
+  // Quiz answer check & submission
+  const handleSelectQuizAnswer = async (questionId, answer) => {
+    if (!activeQuiz || checkingAnswer) return;
+    setQuizAnswers((prev) => ({ ...prev, [questionId]: answer }));
+    setCheckingAnswer(true);
+    try {
+      const result = await authFetch(
+        "/api/quiz/check",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            quiz_id: activeQuiz.quiz_id,
+            question_id: questionId,
+            answer,
+          }),
+        },
+        getToken
+      );
+      setQuizFeedback((prev) => ({ ...prev, [questionId]: result }));
+    } catch (err) {
+      showToast(err.message || "Failed to check answer", "error");
+    } finally {
+      setCheckingAnswer(false);
+    }
+  };
+
+  const handleFinishQuiz = async () => {
+    if (!activeQuiz || submittingQuiz) return;
+    setSubmittingQuiz(true);
+    try {
+      const attempt = await authFetch(
+        "/api/quiz/submit",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            quiz_id: activeQuiz.quiz_id,
+            answers: quizAnswers,
+          }),
+        },
+        getToken
+      );
+      setCompletedAttempt(attempt);
+      showToast(`Saved quiz score: ${attempt.score}/${attempt.total}`);
+      await loadAllData();
+    } catch (err) {
+      showToast(err.message || "Failed to save score", "error");
+    } finally {
+      setSubmittingQuiz(false);
+    }
+  };
+
+  // File upload handler (used by TopBar button, Composer +, and Library Dropzone)
+  const handleUploadFiles = useCallback(
+    async (files) => {
+      if (!files || files.length === 0) return;
+      if (authEnabled && !user) {
+        setAuthModalOpen(true);
+        showToast("Sign in to upload study notes", "error");
+        return;
+      }
+
+      setActiveTab("library");
+      for (const file of files) {
+        try {
+          await uploadWithStages(file, getToken, (stage, progress) => {
+            setActiveUpload({ filename: file.name, stage, progress });
+          });
+          showToast(`Indexed ${file.name}`);
+        } catch (err) {
+          showToast(err.message || `Failed to upload ${file.name}`, "error");
+        }
+      }
+      setActiveUpload(null);
+      await loadAllData();
+    },
+    [authEnabled, user, getToken, showToast, loadAllData]
+  );
+
+  const handleDeleteDocument = async (docId) => {
+    try {
+      await authFetch(`/api/documents/${encodeURIComponent(docId)}`, { method: "DELETE" }, getToken);
+      showToast("Document removed");
+      await loadAllData();
+    } catch (err) {
+      showToast(err.message || "Failed to remove document", "error");
+    }
+  };
+
+  // Document score mapping for FileRow badges
+  const docScoresMap = useMemo(() => {
+    const docClusters = new Map();
+    for (const node of mapData.nodes || []) {
+      const set = docClusters.get(node.doc_id) || new Set();
+      set.add(Number(node.cluster_id));
+      docClusters.set(node.doc_id, set);
+    }
+    const clusterScores = new Map();
+    for (const c of rankedClusters) {
+      if (c.review_count > 0) clusterScores.set(Number(c.id), c.masteryPct);
+    }
+    const out = new Map();
+    for (const [docId, cids] of docClusters.entries()) {
+      const vals = [...cids]
+        .map((cid) => clusterScores.get(cid))
+        .filter((v) => typeof v === "number");
+      if (vals.length > 0) {
+        out.set(docId, vals.reduce((a, b) => a + b, 0) / vals.length);
+      }
+    }
+    return out;
+  }, [mapData.nodes, rankedClusters]);
+
+  const studyStreak = useMemo(
+    () => computeStudyStreak(dashboard, messages),
+    [dashboard, messages]
+  );
+
+  // Cross-tab actions
+  const handleAskAboutNode = (node, summary) => {
+    setActiveTab("ask");
+    const snippet = (summary || "").slice(0, 180).replace(/\s+/g, " ").trim();
+    handleSendQuestion(`Explain this concept from ${node.source_file}: "${snippet}"`);
+  };
+
+  const handleQuizFromMapOrChat = (clusterId) => {
+    setActiveTab("quiz");
+    if (clusterId !== undefined && clusterId !== null) {
+      startClusterQuiz(Number(clusterId));
+    }
+  };
+
+  const handleOpenSourceInLibrary = (citation) => {
+    if (!citation) return;
+    setHighlightedDocId(citation.doc_id || null);
+    setActiveTab("library");
+  };
+
+  const handleShowCitationOnMap = (citation) => {
+    if (!citation) return;
+    const match = (mapData.nodes || []).find((n) => n.chunk_id === citation.chunk_id);
+    setActiveTab("map");
+    if (match) {
+      handleSelectNode(match);
+    }
+  };
+
+  const views = {
+    map: (
+      <MapCanvas
+        mapData={mapData}
+        loading={mapLoading}
+        error={mapError}
+        onRetry={loadAllData}
+        searchQuery={searchQuery}
+        selectedNode={selectedNode}
+        selectedDetail={selectedDetail}
+        detailLoading={detailLoading}
+        onSelectNode={handleSelectNode}
+        onCloseInspector={() => {
+          setSelectedNode(null);
+          setSelectedDetail(null);
+        }}
+        onAskAbout={handleAskAboutNode}
+        onQuizMe={handleQuizFromMapOrChat}
+        onOpenUpload={() => globalUploadInputRef.current?.click()}
+      />
+    ),
+    ask: (
+      <ChatThread
+        messages={messages}
+        loading={chatLoading}
+        error={chatError}
+        onRetry={loadAllData}
+        hasDocuments={(dashboard.documents || []).length > 0}
+        inputValue={chatInput}
+        onInputChange={setChatInput}
+        topK={topK}
+        onTopKChange={setTopK}
+        isSending={isSending}
+        isStreaming={isStreaming}
+        onSend={handleSendQuestion}
+        onStopStreaming={stopStreaming}
+        onOpenUpload={() => globalUploadInputRef.current?.click()}
+        onOpenSource={handleOpenSourceInLibrary}
+        onShowOnMap={handleShowCitationOnMap}
+        onQuizCluster={handleQuizFromMapOrChat}
+        onCopySuccess={(msg) => showToast(msg)}
+      />
+    ),
+    quiz: (
+      <div className="min-h-full p-5 min-[820px]:p-7 max-w-[1040px] mx-auto">
+        {quizClustersRaw.length === 0 && !libLoading ? (
+          <div className="h-[65vh] flex items-center justify-center">
+            <EmptyState
+              icon={<CheckSquare className="w-5 h-5" />}
+              title="No topic clusters to quiz yet"
+              description="Upload your notes first so StudyBuddy can group topics and generate 5-question practice checks."
+              ctaLabel="Upload notes"
+              onCta={() => globalUploadInputRef.current?.click()}
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 min-[820px]:grid-cols-[320px_1fr] gap-5 items-start">
+            <ClusterMasteryList
+              clusters={rankedClusters}
+              selectedClusterId={selectedClusterId}
+              onSelectCluster={(c) => startClusterQuiz(c.id)}
+            />
+            <QuizCard
+              quiz={activeQuiz}
+              loading={quizLoading}
+              error={quizError}
+              onRetry={() => selectedClusterId !== null && startClusterQuiz(selectedClusterId)}
+              currentIndex={quizIdx}
+              answersMap={quizAnswers}
+              feedbackMap={quizFeedback}
+              checking={checkingAnswer}
+              submitting={submittingQuiz}
+              completedAttempt={completedAttempt}
+              onSelectAnswer={handleSelectQuizAnswer}
+              onNextQuestion={() => setQuizIdx((i) => i + 1)}
+              onFinishQuiz={handleFinishQuiz}
+              onStartNewQuiz={() =>
+                selectedClusterId !== null && startClusterQuiz(selectedClusterId)
+              }
+            />
+          </div>
+        )}
+      </div>
+    ),
+    library: (
+      <div className="min-h-full p-5 min-[820px]:p-7 max-w-[1040px] mx-auto space-y-5">
+        {libError ? (
+          <div className="h-[60vh] flex items-center justify-center">
+            <EmptyState
+              icon={<BookOpen className="w-5 h-5" />}
+              title="Could not load library"
+              description={libError}
+              ctaLabel="Retry"
+              onCta={loadAllData}
+            />
+          </div>
+        ) : libLoading ? (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Skeleton className="h-28" />
+              <Skeleton className="h-28" />
+              <Skeleton className="h-28" />
+            </div>
+            <div className="grid grid-cols-1 min-[820px]:grid-cols-2 gap-5">
+              <Skeleton className="h-72" />
+              <Skeleton className="h-72" />
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Three stat cards in Fraunces numerals */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard
+                label="Files"
+                value={dashboard.documents?.length ?? 0}
+                hint={`${dashboard.summary?.total_chunks ?? 0} indexed chunks`}
+                staggerMs={60}
+              />
+              <StatCard
+                label="Average quiz score"
+                value={
+                  dashboard.summary?.average_quiz_score != null
+                    ? `${dashboard.summary.average_quiz_score}%`
+                    : "—"
+                }
+                hint={`${dashboard.summary?.total_quizzes ?? 0} quizzes completed`}
+                staggerMs={120}
+              />
+              <StatCard
+                label="Study streak"
+                value={`${studyStreak} ${studyStreak === 1 ? "day" : "days"}`}
+                hint="Active notes & quiz days"
+                staggerMs={180}
+              />
+            </div>
+
+            {/* Two-column grid */}
+            <div className="grid grid-cols-1 min-[820px]:grid-cols-[1.15fr_1fr] gap-5 items-start">
+              <div
+                style={{ "--stagger": "120ms" }}
+                className="anim-rise bg-[#fffdf8] border border-[#e4ddcf] rounded-[22px] p-5 shadow-warm space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-heading text-[18px] font-semibold text-[#201d18]">
+                    Your notes
+                  </h2>
+                  <span className="text-[12px] text-[#8d8577]">
+                    {(dashboard.documents || []).length} files
+                  </span>
+                </div>
+
+                <UploadDropzone
+                  onFilesSelected={handleUploadFiles}
+                  activeUpload={activeUpload}
+                />
+
+                {(dashboard.documents || []).length === 0 ? (
+                  <p className="text-[13px] text-[#8d8577] text-center py-3">
+                    Upload your first PDF, Markdown, or text file above to get started.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {(dashboard.documents || []).map((doc) => (
+                      <FileRow
+                        key={doc.id}
+                        doc={doc}
+                        scorePct={docScoresMap.get(doc.id)}
+                        isHighlighted={highlightedDocId === doc.id}
+                        onDelete={handleDeleteDocument}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <ScoreChart history={dashboard.quiz_history || []} />
+            </div>
+          </>
+        )}
+      </div>
+    ),
+  };
+
+  return (
+    <>
+      {/* Shared hidden file picker for TopBar "Upload notes" and Composer "+" */}
+      <input
+        ref={globalUploadInputRef}
+        type="file"
+        accept=".pdf,.md,.txt"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            handleUploadFiles(Array.from(e.target.files));
+            e.target.value = "";
+          }
+        }}
+      />
+
+      <AppShell
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        searchQuery={searchQuery}
+        onSearchChange={(q) => {
+          setSearchQuery(q);
+          if (q.trim() && activeTab !== "map") {
+            setActiveTab("map");
+          }
+        }}
+        onOpenUpload={() => globalUploadInputRef.current?.click()}
+        user={user}
+        onOpenAuth={() => setAuthModalOpen(true)}
+      >
+        <ViewTransition activeTab={activeTab} views={views} />
+      </AppShell>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        user={user}
+        authEnabled={authEnabled}
+        onClose={() => setAuthModalOpen(false)}
+        onGoogleSignIn={async () => {
+          try {
+            await signInGoogle(fbAuth);
+          } catch (err) {
+            throw new Error(mapAuthError(err));
+          }
+        }}
+        onEmailAuth={async ({ mode, name, email, password }) => {
+          try {
+            if (mode === "register") {
+              await registerEmail(fbAuth, name, email, password);
+            } else {
+              await signInEmail(fbAuth, email, password);
+            }
+          } catch (err) {
+            throw new Error(mapAuthError(err));
+          }
+        }}
+        onSignOut={async () => {
+          await logoutUser(fbAuth);
+          showToast("Signed out");
+        }}
+      />
+
+      <Toast message={toast?.message} tone={toast?.tone} />
+    </>
+  );
+}

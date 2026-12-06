@@ -24,3 +24,7 @@ Thumbs.db
 .firebase/
 firebase-debug.log
 firestore-debug.log
+
+# Frontend dependencies
+frontend/node_modules/
+

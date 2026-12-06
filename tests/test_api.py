@@ -115,6 +115,17 @@ def test_full_api_flow(tmp_path: Path):
     quiz_payload = quiz_gen.json()
     assert len(quiz_payload["questions"]) == 5
 
+    check_res = client.post(
+        "/api/quiz/check",
+        json={
+            "quiz_id": quiz_payload["quiz_id"],
+            "question_id": quiz_payload["questions"][0]["id"],
+            "answer": "wrong",
+        },
+    )
+    assert check_res.status_code == 200
+    assert "correct_answer" in check_res.json()
+
     submit_res = client.post(
         "/api/quiz/submit",
         json={"quiz_id": quiz_payload["quiz_id"], "answers": {}},

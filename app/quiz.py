@@ -131,6 +131,41 @@ def create_quiz(
     }
 
 
+def check_quiz_question(
+    quiz_id: str,
+    question_id: str,
+    user_answer: str,
+    store: Any,
+    user_id: str = "local",
+    id_token: str = "",
+) -> dict[str, Any]:
+    """Check a single question in a generated quiz without finalizing the attempt."""
+    quiz = store.get_generated_quiz(quiz_id, user_id=user_id, id_token=id_token)
+    if not quiz:
+        raise KeyError(f"Quiz '{quiz_id}' not found.")
+
+    target = next((q for q in quiz["questions"] if str(q.get("id")) == str(question_id)), None)
+    if not target:
+        raise KeyError(f"Question '{question_id}' not found in quiz.")
+
+    passed = is_answer_correct(target, user_answer)
+    source_chunk_id = str(target.get("source_chunk_id", ""))
+    source_ref = ""
+    if source_chunk_id:
+        detail = store.get_chunk_detail(source_chunk_id, user_id=user_id, id_token=id_token)
+        if detail:
+            source_ref = f"{detail.get('source_file', '')} (p.{detail.get('page', 1)})"
+
+    return {
+        "id": str(target.get("id", "")),
+        "is_correct": passed,
+        "correct_answer": str(target.get("correct_answer", "")),
+        "explanation": str(target.get("explanation", "")),
+        "source_chunk_id": source_chunk_id,
+        "source_ref": source_ref,
+    }
+
+
 def submit_quiz(
     quiz_id: str,
     user_answers: dict[str, str],
